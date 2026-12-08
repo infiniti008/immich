@@ -18,6 +18,7 @@ const resetEnv = () => {
     'IMMICH_MEDIA_LOCATION',
     'IMMICH_PHOTO_SOURCE_ADDRESSES',
     'IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE',
+    'IMMICH_PHOTO_SOURCE_DIRECT',
     'IMMICH_PHOTO_SOURCE_FOLDERS',
     'IMMICH_PHOTO_SOURCE_PROXY_TOKEN',
     'IMMICH_MICROSERVICES_METRICS_PORT',
@@ -106,6 +107,15 @@ describe('getEnv', () => {
         addresses: { redmi: ['http://redmi.immich.test:2283'] },
         proxyToken,
       });
+    });
+
+    it('does not need a proxy token in direct mode', () => {
+      process.env.IMMICH_PHOTO_SOURCE_DIRECT = 'true';
+      expect(() => getEnv()).toThrow('requires IMMICH_PHOTO_SOURCE_FOLDERS');
+
+      process.env.IMMICH_PHOTO_SOURCE_FOLDERS = '{"redmi":"Redmi 14"}';
+      process.env.IMMICH_PHOTO_SOURCE_PROXY_TOKEN = 'a'.repeat(64);
+      expect(getEnv().photoSource).toEqual({ folders: { redmi: 'Redmi 14' }, addresses: undefined, direct: true });
     });
 
     it.each(['{"redmi":"../Redmi"}', '{"redmi":"Без источника"}', '{"redmi":"Photo","tablet":"photo"}'])(

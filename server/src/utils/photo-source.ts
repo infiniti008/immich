@@ -8,7 +8,8 @@ export interface PhotoSourceConfig {
   folders: Record<string, string>;
   addresses?: Record<string, string[]>;
   addressTemplate?: string;
-  proxyToken: string;
+  proxyToken?: string;
+  direct?: boolean;
 }
 
 export interface PhotoSourceSettings {
@@ -33,10 +34,17 @@ export function photoFolderKey(name: string) {
 
 export function getTrustedPhotoSourceId(config: PhotoSourceConfig, headers: PhotoSourceHeaders = {}) {
   const { sourceId, proxyToken } = headers;
+  if (!sourceId || !PHOTO_SOURCE_ID.test(sourceId)) {
+    return;
+  }
+
+  if (config.direct) {
+    return sourceId;
+  }
+
   if (
-    sourceId &&
     proxyToken &&
-    PHOTO_SOURCE_ID.test(sourceId) &&
+    config.proxyToken &&
     Buffer.byteLength(proxyToken) === Buffer.byteLength(config.proxyToken) &&
     timingSafeEqual(Buffer.from(proxyToken), Buffer.from(config.proxyToken))
   ) {

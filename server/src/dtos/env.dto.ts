@@ -88,6 +88,7 @@ export const EnvSchema = z
     IMMICH_PHOTO_SOURCE_ADDRESSES: JsonParsed.pipe(
       z.record(z.string().regex(PHOTO_SOURCE_ID), z.array(z.url({ protocol: /^https?$/ }))),
     ).optional(),
+    IMMICH_PHOTO_SOURCE_DIRECT: stringBool.optional(),
     IMMICH_PHOTO_SOURCE_FOLDERS: photoSourceFoldersSchema.optional(),
     IMMICH_PHOTO_SOURCE_PROXY_TOKEN: z
       .string()
