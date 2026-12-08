@@ -338,6 +338,15 @@ describe(SystemConfigService.name, () => {
       expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
 
+    it('registers a short source without an address in direct mode', async () => {
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, direct: true } }));
+      await expect(sut.getPhotoSources()).resolves.toMatchObject({ direct: true, canCreate: true });
+
+      const source = await sut.createPhotoSource({ name: 'Планшет 2', folder: 'Фото с планшета 2' });
+      expect(source.id).toMatch(/^src-[a-f0-9]{6}$/);
+      expect(source.addresses).toEqual([]);
+    });
+
     it('registers a stable address and reserves the folder before any upload', async () => {
       const dto = { name: 'Планшет 2', folder: 'Фото с планшета 2' };
       const source = await sut.createPhotoSource(dto);

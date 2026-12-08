@@ -23,7 +23,7 @@
 
   let editing = $state<string>();
   let creating = $state(false);
-  let createdAddress = $state<string>();
+  let createdValue = $state<string>();
   let name = $state('');
   let folder = $state('');
   let moveSource = $state<string>();
@@ -41,7 +41,7 @@
 
   function edit(source: PhotoSourceDto) {
     moveSource = undefined;
-    createdAddress = undefined;
+    createdValue = undefined;
     creating = false;
     name = source.name;
     folder = source.folder;
@@ -52,7 +52,7 @@
     moveSource = undefined;
     editing = undefined;
     creating = true;
-    createdAddress = undefined;
+    createdValue = undefined;
     name = '';
     folder = '';
   }
@@ -65,8 +65,8 @@
     const photoSourceUpdateDto = { name: name.trim(), folder: folder.trim() };
     if (creating) {
       create.mutate([{ photoSourceUpdateDto }], {
-        onSuccess: ({ addresses }) => {
-          createdAddress = addresses[0];
+        onSuccess: ({ id, addresses }) => {
+          createdValue = query.data?.direct ? `X-Photo-Source: ${id}` : addresses[0];
           creating = false;
         },
       });
@@ -83,7 +83,7 @@
   }
 
   function startMove(sourceId: string) {
-    createdAddress = undefined;
+    createdValue = undefined;
     moveResult = undefined;
     moveError = false;
     moveSource = sourceId;
@@ -190,10 +190,10 @@
         </div>
       {/if}
     {/if}
-    {#if createdAddress}
+    {#if createdValue}
       <div class="rounded-xl border border-primary/20 p-4" role="status">
-        <p>{$t('admin.photo_source_created')}</p>
-        <code class="break-all">{createdAddress}</code>
+        <p>{$t(query.data.direct ? 'admin.photo_source_created_direct' : 'admin.photo_source_created')}</p>
+        <code class="break-all">{createdValue}</code>
       </div>
     {/if}
     {#each query.data.sources as source (source.id)}
@@ -230,12 +230,17 @@
 
         <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
           <div class="min-w-0">
-            <dt class="font-medium">{$t('admin.photo_source_addresses')}</dt>
-            {#each source.addresses as address (address)}
-              <dd><code class="break-all">{address}</code></dd>
+            {#if query.data.direct}
+              <dt class="font-medium">{$t('admin.photo_source_header')}</dt>
+              <dd><code class="break-all">X-Photo-Source: {source.id}</code></dd>
             {:else}
-              <dd>—</dd>
-            {/each}
+              <dt class="font-medium">{$t('admin.photo_source_addresses')}</dt>
+              {#each source.addresses as address (address)}
+                <dd><code class="break-all">{address}</code></dd>
+              {:else}
+                <dd>—</dd>
+              {/each}
+            {/if}
           </div>
           <div class="min-w-0">
             <dt class="font-medium">{$t('admin.photo_source_folder')}</dt>

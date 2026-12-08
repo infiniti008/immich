@@ -111,7 +111,7 @@ describe('getEnv', () => {
 
     it('does not need a proxy token in direct mode', () => {
       process.env.IMMICH_PHOTO_SOURCE_DIRECT = 'true';
-      expect(() => getEnv()).toThrow('requires IMMICH_PHOTO_SOURCE_FOLDERS');
+      expect(getEnv().photoSource).toMatchObject({ folders: {}, direct: true });
 
       process.env.IMMICH_PHOTO_SOURCE_FOLDERS = '{"redmi":"Redmi 14"}';
       process.env.IMMICH_PHOTO_SOURCE_PROXY_TOKEN = 'a'.repeat(64);

@@ -52,7 +52,7 @@ export class SystemConfigService extends BaseService {
   async getPhotoSources(): Promise<PhotoSourcesDto> {
     const { photoSource } = this.configRepository.getEnv();
     if (!photoSource) {
-      return { sources: [], canCreate: false };
+      return { sources: [], canCreate: false, direct: false };
     }
 
     const [settings, history] = await Promise.all([
@@ -68,7 +68,8 @@ export class SystemConfigService extends BaseService {
     ]);
 
     return {
-      canCreate: Boolean(photoSource.addressTemplate),
+      direct: Boolean(photoSource.direct),
+      canCreate: Boolean(photoSource.direct || photoSource.addressTemplate),
       sources: [...sourceIds].map((id) => {
         const entry = settings?.[id];
         const folder = entry?.folder ?? photoSource.folders[id];
@@ -92,6 +93,10 @@ export class SystemConfigService extends BaseService {
   }
 
   private getPhotoSourceAddresses(config: PhotoSourceConfig, id: string, entry?: PhotoSourceSettings): string[] {
+    if (config.direct) {
+      return [];
+    }
+
     if (entry?.registered && config.addressTemplate) {
       return [config.addressTemplate.replace('{source}', () => id)];
     }
@@ -101,14 +106,15 @@ export class SystemConfigService extends BaseService {
 
   async createPhotoSource(dto: PhotoSourceUpdateDto): Promise<PhotoSourceDto> {
     const { photoSource } = this.configRepository.getEnv();
-    if (!photoSource?.addressTemplate) {
+    if (!photoSource || (!photoSource.direct && !photoSource.addressTemplate)) {
       throw new BadRequestException('The connection address template is not configured');
     }
 
     return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
       const settings = (await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) ?? {};
       await this.validatePhotoSourceFolder(photoSource, settings, dto.folder);
-      const id = `src-${randomBytes(8).toString('hex')}`;
+      // In direct mode the ID is typed on the device by hand, so keep it short. Proxies expect the long form.
+      const id = `src-${randomBytes(photoSource.direct ? 3 : 8).toString('hex')}`;
       if (getPhotoSourceFolder(photoSource, settings, id)) {
         throw new BadRequestException('Source ID already exists. Try again.');
       }

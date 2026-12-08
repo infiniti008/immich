@@ -1,6 +1,6 @@
 import mockfs from 'mock-fs';
 import { readFileSync } from 'node:fs';
-import { Batcher, CrawlOptions, crawl } from 'src/utils.js';
+import { Batcher, CrawlOptions, crawl, parseHeaders } from 'src/utils.js';
 import { Mock } from 'vitest';
 
 interface Test {
@@ -337,5 +337,20 @@ describe('Batcher', () => {
     expect(onBatch).toHaveBeenCalledOnce();
     expect(onBatch).toHaveBeenCalledWith(['a']);
     vi.useRealTimers();
+  });
+});
+
+describe('parseHeaders', () => {
+  it('splits on the first colon', () => {
+    expect(parseHeaders(['X-Photo-Source: tablet', 'X-Other:a:b'])).toEqual({
+      'X-Photo-Source': 'tablet',
+      'X-Other': 'a:b',
+    });
+    expect(parseHeaders()).toEqual({});
+  });
+
+  it('rejects a value without a name', () => {
+    expect(() => parseHeaders(['tablet'])).toThrow('Invalid header');
+    expect(() => parseHeaders([': tablet'])).toThrow('Invalid header');
   });
 });

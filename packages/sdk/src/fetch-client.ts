@@ -455,6 +455,7 @@ export type PhotoSourceDto = {
 };
 export type PhotoSourcesDto = {
     canCreate: boolean;
+    direct: boolean;
     sources: PhotoSourceDto[];
 };
 export type PhotoSourceUpdateDto = {

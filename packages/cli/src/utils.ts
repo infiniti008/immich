@@ -1,5 +1,6 @@
 import {
   ApiKeyResponseDto,
+  defaults,
   getMyApiKey,
   getMyUser,
   init,
@@ -17,6 +18,7 @@ import yaml from 'yaml';
 
 export interface BaseOptions {
   configDirectory: string;
+  header?: string[];
   key?: string;
   url?: string;
 }
@@ -26,15 +28,16 @@ type OldAuthDto = { instanceUrl: string; apiKey: string };
 
 export const authenticate = async (options: BaseOptions): Promise<AuthDto> => {
   const { configDirectory: configDir, url, key } = options;
+  const headers = parseHeaders(options.header);
 
   // provided in command
   if (url && key) {
-    return connect(url, key);
+    return connect(url, key, headers);
   }
 
   // fallback to auth file
   const config = await readAuthFile(configDir);
-  const auth = await connect(config.url, config.key);
+  const auth = await connect(config.url, config.key, headers);
   if (auth.url !== config.url) {
     await writeAuthFile(configDir, auth);
   }
@@ -75,7 +78,19 @@ Please make sure your API key has the correct permissions.`,
   process.exit(1);
 };
 
-export const connect = async (url: string, key: string) => {
+export const parseHeaders = (values: string[] = []) =>
+  Object.fromEntries(
+    values.map((value) => {
+      const separator = value.indexOf(':');
+      const name = value.slice(0, separator).trim();
+      if (separator === -1 || !name) {
+        throw new Error(`Invalid header "${value}", expected "Name: value"`);
+      }
+      return [name, value.slice(separator + 1).trim()];
+    }),
+  );
+
+export const connect = async (url: string, key: string, headers: Record<string, string> = {}) => {
   const wellKnownUrl = new URL('.well-known/immich', url);
   try {
     // eslint-disable-next-line unicorn/prefer-await
@@ -90,6 +105,7 @@ export const connect = async (url: string, key: string) => {
   }
 
   init({ baseUrl: url, apiKey: key });
+  Object.assign(defaults.headers, headers);
 
   const [error] = await withError(getMyUser());
   if (isHttpError(error) || isMalformedResponseError(error)) {

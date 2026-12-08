@@ -221,14 +221,10 @@ const getEnv = (): EnvData => {
   const photoSourceFolders = dto.IMMICH_PHOTO_SOURCE_FOLDERS;
   const addressTemplate = dto.IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE;
   const proxyToken = dto.IMMICH_PHOTO_SOURCE_PROXY_TOKEN;
-  // Direct mode: no proxy in front, clients name their own source and the proxy token is ignored
+  // Direct mode: no proxy in front, clients name their own source and the proxy token is ignored.
+  // Sources can be added in the admin settings, so no initial folders are required.
   const direct = dto.IMMICH_PHOTO_SOURCE_DIRECT ?? false;
   const hasPhotoSources = Boolean(photoSourceFolders || addressTemplate);
-  if (direct && !hasPhotoSources) {
-    throw new Error(
-      'IMMICH_PHOTO_SOURCE_DIRECT requires IMMICH_PHOTO_SOURCE_FOLDERS or IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE',
-    );
-  }
   if (!direct && hasPhotoSources !== Boolean(proxyToken)) {
     throw new Error(
       'IMMICH_PHOTO_SOURCE_PROXY_TOKEN and either IMMICH_PHOTO_SOURCE_FOLDERS or IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE must be set together',

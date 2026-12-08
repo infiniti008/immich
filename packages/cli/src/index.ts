@@ -21,7 +21,12 @@ const program = new Command()
       .default(defaultConfigDirectory),
   )
   .addOption(new Option('-u, --url [url]', 'Immich server URL').env('IMMICH_INSTANCE_URL'))
-  .addOption(new Option('-k, --key [key]', 'Immich API key').env('IMMICH_API_KEY'));
+  .addOption(new Option('-k, --key [key]', 'Immich API key').env('IMMICH_API_KEY'))
+  .addOption(
+    new Option('--header <header>', 'Extra request header as "Name: value", can be repeated')
+      .env('IMMICH_CUSTOM_HEADER')
+      .argParser((value: string, previous: string[] = []) => [...previous, value]),
+  );
 
 program
   .command('login')

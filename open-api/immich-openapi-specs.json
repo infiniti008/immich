@@ -26705,6 +26705,9 @@
           "canCreate": {
             "type": "boolean"
           },
+          "direct": {
+            "type": "boolean"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/PhotoSourceDto"
@@ -26714,6 +26717,7 @@
         },
         "required": [
           "canCreate",
+          "direct",
           "sources"
         ],
         "type": "object"

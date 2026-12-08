@@ -20,7 +20,7 @@ const PhotoSourceSchema = PhotoSourceUpdateSchema.extend({
 }).meta({ id: 'PhotoSourceDto' });
 
 const PhotoSourcesSchema = z
-  .object({ sources: z.array(PhotoSourceSchema), canCreate: z.boolean() })
+  .object({ sources: z.array(PhotoSourceSchema), canCreate: z.boolean(), direct: z.boolean() })
   .meta({ id: 'PhotoSourcesDto' });
 
 const PhotoSourceMovePreviewSchema = z
