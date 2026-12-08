@@ -22,6 +22,7 @@ export interface PhotoSourceSettings {
 
 export interface PhotoSourceHeaders {
   sourceId?: string;
+  path?: string;
   proxyToken?: string;
 }
 
@@ -29,26 +30,55 @@ export function isPhotoSourceFolder(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value && sanitize(value) === value;
 }
 
+const MAX_PHOTO_PATH_DEPTH = 16;
+// Leaves room within the filesystem path limit for the library root and the filename
+const MAX_PHOTO_PATH_BYTES = 1024;
+
+// A folder path relative to the user's library: "/" separated, every segment a valid folder name
+export function isPhotoSourcePath(value: unknown): value is string {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > MAX_PHOTO_PATH_BYTES) {
+    return false;
+  }
+
+  const segments = value.split('/');
+  return segments.length <= MAX_PHOTO_PATH_DEPTH && segments.every((segment) => isPhotoSourceFolder(segment));
+}
+
+// The header is percent-encoded UTF-8, as HTTP headers cannot carry names outside Latin-1
+export function parsePhotoPathHeader(value: string) {
+  // Raw UTF-8 arrives decoded as Latin-1 and would become a garbled folder name
+  if (/[^ -~]/.test(value)) {
+    return;
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return;
+  }
+
+  const path = decoded.normalize('NFC');
+  return isPhotoSourcePath(path) ? path : undefined;
+}
+
 export function photoFolderKey(name: string) {
   return name.normalize('NFC').toLowerCase();
 }
 
+export function isTrustedPhotoSourceRequest(config: PhotoSourceConfig, { proxyToken }: PhotoSourceHeaders = {}) {
+  return !!(
+    config.direct ||
+    (proxyToken &&
+      config.proxyToken &&
+      Buffer.byteLength(proxyToken) === Buffer.byteLength(config.proxyToken) &&
+      timingSafeEqual(Buffer.from(proxyToken), Buffer.from(config.proxyToken)))
+  );
+}
+
 export function getTrustedPhotoSourceId(config: PhotoSourceConfig, headers: PhotoSourceHeaders = {}) {
-  const { sourceId, proxyToken } = headers;
-  if (!sourceId || !PHOTO_SOURCE_ID.test(sourceId)) {
-    return;
-  }
-
-  if (config.direct) {
-    return sourceId;
-  }
-
-  if (
-    proxyToken &&
-    config.proxyToken &&
-    Buffer.byteLength(proxyToken) === Buffer.byteLength(config.proxyToken) &&
-    timingSafeEqual(Buffer.from(proxyToken), Buffer.from(config.proxyToken))
-  ) {
+  const { sourceId } = headers;
+  if (sourceId && PHOTO_SOURCE_ID.test(sourceId) && isTrustedPhotoSourceRequest(config, headers)) {
     return sourceId;
   }
 }

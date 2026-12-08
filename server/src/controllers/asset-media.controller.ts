@@ -83,6 +83,7 @@ export class AssetMediaController {
     const { file, sidecarFile } = getFiles(files);
     const responseDto = await this.service.uploadAsset(auth, dto, file, sidecarFile, {
       sourceId: req.get('x-photo-source'),
+      path: req.get('x-photo-path'),
       proxyToken: req.get('x-photo-source-proxy-token'),
     });
 

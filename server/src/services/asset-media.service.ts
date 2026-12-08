@@ -41,6 +41,8 @@ import {
   UNSOURCED_PHOTO_FOLDER,
   getPhotoSourceFolder,
   getTrustedPhotoSourceId,
+  isTrustedPhotoSourceRequest,
+  parsePhotoPathHeader,
   type PhotoSourceHeaders,
 } from 'src/utils/photo-source.js';
 import { fromChecksum } from 'src/utils/request.js';
@@ -157,8 +159,28 @@ export class AssetMediaService extends BaseService {
 
       const { photoSource } = this.configRepository.getEnv();
       // Anonymous uploads through a shared link must not choose a device folder
-      const sourceId =
-        photoSource && !auth.sharedLink ? getTrustedPhotoSourceId(photoSource, sourceHeaders) : undefined;
+      const trusted = photoSource && !auth.sharedLink;
+
+      // An explicit folder path wins over a registered source. It is either honored or the upload is rejected,
+      // never silently filed somewhere else
+      let pathFolder: string | undefined;
+      if (sourceHeaders?.path) {
+        if (!trusted || !isTrustedPhotoSourceRequest(photoSource, sourceHeaders)) {
+          throw new BadRequestException('Photo folder paths are not accepted for this upload');
+        }
+
+        const { storageTemplate } = await this.getConfig({ withCache: true });
+        if (!storageTemplate.enabled || !storageTemplate.template.includes('storageSource')) {
+          throw new BadRequestException('The storage template is not using the photo folder');
+        }
+
+        pathFolder = parsePhotoPathHeader(sourceHeaders.path);
+        if (!pathFolder) {
+          throw new BadRequestException('Invalid photo folder path');
+        }
+      }
+
+      const sourceId = trusted && !pathFolder ? getTrustedPhotoSourceId(photoSource, sourceHeaders) : undefined;
       const sourceFolder =
         photoSource && sourceId
           ? getPhotoSourceFolder(
@@ -209,12 +231,15 @@ export class AssetMediaService extends BaseService {
       });
 
       if (photoSource) {
-        if (!sourceFolder) {
+        if (!sourceFolder && !pathFolder) {
           this.logger.warn(`Asset ${asset.id} uploaded without a registered photo source`);
         }
         metadata.push({
           key: AssetMetadataKey.PhotoSource,
-          value: { sourceId: sourceFolder ? sourceId : null, folder: sourceFolder ?? UNSOURCED_PHOTO_FOLDER },
+          value: {
+            sourceId: sourceFolder ? sourceId : null,
+            folder: pathFolder ?? sourceFolder ?? UNSOURCED_PHOTO_FOLDER,
+          },
         });
       }
 

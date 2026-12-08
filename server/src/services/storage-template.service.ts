@@ -24,7 +24,7 @@ import { BaseService } from 'src/services/base.service.js';
 import type { JobOf, StorageAsset } from 'src/types.js';
 import { getAssetFile } from 'src/utils/asset.util.js';
 import { getFilenameExtension, getLivePhotoMotionFilename } from 'src/utils/file.js';
-import { UNSOURCED_PHOTO_FOLDER, getPhotoSourceFolder, isPhotoSourceFolder } from 'src/utils/photo-source.js';
+import { UNSOURCED_PHOTO_FOLDER, getPhotoSourceFolder, isPhotoSourcePath } from 'src/utils/photo-source.js';
 
 const PHOTO_SOURCE_MOVE_BATCH_SIZE = 12;
 // Rendered in place of a folder name to find which path segment the template uses for the photo source
@@ -225,25 +225,29 @@ export class StorageTemplateService extends BaseService {
         throw new Error('No recorded file size');
       }
 
-      // The tag of the still decides where both parts belong, so it is written only after both have moved.
+      // The tag of the still decides where both parts belong, so it is written only after both originals have
+      // moved, but before their sidecars: a failing sidecar must not leave a moved original with the old tag.
       // The companion goes first: if it fails, the still stays put and the move can be retried.
-      if (motion && !StorageCore.isAndroidMotionPath(motion.originalPath)) {
-        const motionFilename = getLivePhotoMotionFilename(filename, motion.originalPath);
-        await this.relocateStorageFiles(motion, { storageLabel, filename: motionFilename }, asset, folder);
-        await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder);
-        const motionSource = await this.assetRepository.getMetadataByKey(motion.id, AssetMetadataKey.PhotoSource);
-        if (motionSource?.value.sourceId === sourceId) {
-          await this.assetRepository.upsertMetadata(motion.id, [
-            { key: AssetMetadataKey.PhotoSource, value: { ...motionSource.value, folder } },
-          ]);
-        }
-      } else {
-        await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder);
+      const companion = motion && !StorageCore.isAndroidMotionPath(motion.originalPath) ? motion : undefined;
+      if (companion) {
+        const motionFilename = getLivePhotoMotionFilename(filename, companion.originalPath);
+        await this.relocateStorageFiles(companion, { storageLabel, filename: motionFilename }, asset, folder);
       }
 
-      await this.assetRepository.upsertMetadata(id, [
-        { key: AssetMetadataKey.PhotoSource, value: { ...source.value, folder } },
-      ]);
+      await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder, async () => {
+        if (companion) {
+          const motionSource = await this.assetRepository.getMetadataByKey(companion.id, AssetMetadataKey.PhotoSource);
+          if (motionSource?.value.sourceId === sourceId) {
+            await this.assetRepository.upsertMetadata(companion.id, [
+              { key: AssetMetadataKey.PhotoSource, value: { ...motionSource.value, folder } },
+            ]);
+          }
+        }
+
+        await this.assetRepository.upsertMetadata(id, [
+          { key: AssetMetadataKey.PhotoSource, value: { ...source.value, folder } },
+        ]);
+      });
       return true;
     });
   }
@@ -253,6 +257,7 @@ export class StorageTemplateService extends BaseService {
     metadata: MoveAssetMetadata,
     still: StorageAsset,
     folder: string,
+    onOriginalMoved?: () => Promise<void>,
   ) {
     if (!asset.fileSizeInByte) {
       throw new Error('No recorded file size');
@@ -267,7 +272,7 @@ export class StorageTemplateService extends BaseService {
       throw new Error('The storage template did not select the requested folder');
     }
 
-    await this.moveStorageFiles(asset, destination, asset.fileSizeInByte, true);
+    await this.moveStorageFiles(asset, destination, asset.fileSizeInByte, true, onOriginalMoved);
   }
 
   @OnEvent({ name: 'AssetMetadataExtracted' })
@@ -359,7 +364,7 @@ export class StorageTemplateService extends BaseService {
     await this.moveRepository.cleanMoveHistorySingle(assetId);
   }
 
-  async moveAsset(candidate: StorageAsset, metadata: MoveAssetMetadata, assetForMetadata: StorageAsset = candidate) {
+  async moveAsset(candidate: StorageAsset, metadata: MoveAssetMetadata, stillCandidate?: StorageAsset) {
     if (candidate.isExternal || StorageCore.isAndroidMotionPath(candidate.originalPath)) {
       // External assets are not affected by storage template
       // TODO: shouldn't this only apply to external assets?
@@ -370,13 +375,22 @@ export class StorageTemplateService extends BaseService {
       // The row may be stale by now: re-read it, as the files could have been moved while waiting for the lock
       const current = await this.assetJobRepository.getForStorageTemplateJob(candidate.id, { includeHidden: true });
       const asset = current ?? candidate;
+      // A Live Photo companion is described by its still, which may be just as stale
+      const still =
+        stillCandidate &&
+        ((await this.assetJobRepository.getForStorageTemplateJob(stillCandidate.id, { includeHidden: true })) ??
+          stillCandidate);
+      const assetForMetadata = still ?? asset;
+      // The name and date the path is rendered from must be as current as the path itself
+      const name = assetForMetadata.originalFileName || assetForMetadata.id;
+      const filename = still ? getLivePhotoMotionFilename(name, asset.originalPath) : name;
       const { id, originalPath, fileSizeInByte } = asset;
       const oldPath = originalPath;
       let storageSource = UNSOURCED_PHOTO_FOLDER;
       if (this.template.needsStorageSource) {
         const source = await this.assetRepository.getMetadataByKey(assetForMetadata.id, AssetMetadataKey.PhotoSource);
         const folder = source?.value.folder;
-        if (isPhotoSourceFolder(folder)) {
+        if (isPhotoSourcePath(folder)) {
           storageSource = folder;
         } else if (
           this.configRepository.getEnv().photoSource &&
@@ -387,7 +401,7 @@ export class StorageTemplateService extends BaseService {
         }
       }
 
-      const newPath = await this.getTemplatePath(asset, metadata, assetForMetadata, storageSource);
+      const newPath = await this.getTemplatePath(asset, { ...metadata, filename }, assetForMetadata, storageSource);
 
       if (!fileSizeInByte) {
         this.logger.error(`Asset ${id} missing exif info, skipping storage template migration`);
@@ -402,7 +416,13 @@ export class StorageTemplateService extends BaseService {
     });
   }
 
-  private async moveStorageFiles(asset: StorageAsset, newPath: string, sizeInBytes: number, verify = false) {
+  private async moveStorageFiles(
+    asset: StorageAsset,
+    newPath: string,
+    sizeInBytes: number,
+    verify = false,
+    onOriginalMoved?: () => Promise<void>,
+  ) {
     const { id, originalPath, checksum } = asset;
     const sidecarPath = getAssetFile(asset.files, AssetFileType.Sidecar, { isEdited: false })?.path;
     const newSidecar = `${newPath}.xmp`;
@@ -433,6 +453,7 @@ export class StorageTemplateService extends BaseService {
     ) {
       throw new Error('The original could not be moved');
     }
+    await onOriginalMoved?.();
     if (!sidecarPath) {
       return;
     }

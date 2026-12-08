@@ -109,6 +109,13 @@ describe('getEnv', () => {
       });
     });
 
+    it('reads folder names in one Unicode form', () => {
+      process.env.IMMICH_PHOTO_SOURCE_DIRECT = 'true';
+      process.env.IMMICH_PHOTO_SOURCE_FOLDERS = JSON.stringify({ redmi: 'Йод'.normalize('NFD') });
+
+      expect(getEnv().photoSource?.folders).toEqual({ redmi: 'Йод'.normalize('NFC') });
+    });
+
     it('does not need a proxy token in direct mode', () => {
       process.env.IMMICH_PHOTO_SOURCE_DIRECT = 'true';
       expect(getEnv().photoSource).toMatchObject({ folders: {}, direct: true });

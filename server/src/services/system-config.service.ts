@@ -110,6 +110,8 @@ export class SystemConfigService extends BaseService {
   }
 
   async createPhotoSource(dto: PhotoSourceUpdateDto): Promise<PhotoSourceDto> {
+    // Folder names look the same in either Unicode form, but would be different directories
+    dto = { ...dto, folder: dto.folder.normalize('NFC') };
     const { photoSource } = this.configRepository.getEnv();
     if (!photoSource || (!photoSource.direct && !photoSource.addressTemplate)) {
       throw new BadRequestException('The connection address template is not configured');
@@ -139,6 +141,8 @@ export class SystemConfigService extends BaseService {
   }
 
   async updatePhotoSource(sourceId: string, dto: PhotoSourceUpdateDto): Promise<PhotoSourceUpdateDto> {
+    // Folder names look the same in either Unicode form, but would be different directories
+    dto = { ...dto, folder: dto.folder.normalize('NFC') };
     const { photoSource } = this.configRepository.getEnv();
     if (!photoSource) {
       throw new NotFoundException('Photo source not found');

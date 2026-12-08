@@ -18,6 +18,12 @@ server {
     client_max_body_size 0;
 
     location / {
+        # Proxied devices get their folder from the address. Refused rather than dropped, so an upload
+        # never lands somewhere else than the client asked for
+        if ($http_x_photo_path != "") {
+            return 400 "X-Photo-Path is not accepted by this proxy\n";
+        }
+
         proxy_pass http://immich-server:2283;
         proxy_http_version 1.1;
         proxy_request_buffering off;

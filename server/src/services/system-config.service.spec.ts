@@ -376,6 +376,11 @@ describe(SystemConfigService.name, () => {
       );
     });
 
+    it('stores folder names in one Unicode form', async () => {
+      const source = await sut.createPhotoSource({ name: 'Йод', folder: 'Йод'.normalize('NFD') });
+      expect(source.folder).toBe('Йод'.normalize('NFC'));
+    });
+
     it('does not allow another source to reuse a previous folder', async () => {
       await expect(sut.updatePhotoSource('tablet', { name: 'Планшет', folder: 'REDMI 14' })).rejects.toThrow(
         'Folder is reserved or belongs to another photo source',

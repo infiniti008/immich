@@ -53,7 +53,10 @@ const photoSourceFoldersSchema = z
   .pipe(
     z.record(
       z.string().regex(PHOTO_SOURCE_ID),
-      z.string().refine(isPhotoSourceFolder, 'Must be a single valid folder name'),
+      z
+        .string()
+        .transform((name) => name.normalize('NFC'))
+        .refine(isPhotoSourceFolder, 'Must be a single valid folder name'),
     ),
   )
   .refine((folders) => {

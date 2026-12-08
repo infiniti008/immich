@@ -309,6 +309,56 @@ describe(AssetMediaService.name, () => {
   describe('uploadAsset', () => {
     const proxyToken = 'a'.repeat(64);
 
+    const routedTemplate = { storageTemplate: { enabled: true, template: '{{{storageSource}}}/{{filename}}' } };
+
+    it.each([
+      [{ path: encodeURIComponent('Старые фото/2019/Лето') }, 'Старые фото/2019/Лето'],
+      [{ path: 'Redmi 14T', sourceId: 'tablet' }, 'Redmi 14T'],
+      [{ path: encodeURIComponent('Фото/Йод'.normalize('NFD')) }, 'Фото/Йод'],
+    ])('files the upload under an explicit folder path (%j)', async (headers, folder) => {
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: { tablet: 'T' }, direct: true } }));
+      mocks.systemMetadata.get.mockResolvedValue(routedTemplate);
+      mocks.asset.create.mockResolvedValue(assetEntity);
+
+      await sut.uploadAsset(authStub.user1, createDto, fileStub.photo, undefined, headers);
+
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(assetEntity.id, [
+        { key: AssetMetadataKey.PhotoSource, value: { sourceId: null, folder } },
+      ]);
+    });
+
+    it.each(['..', 'a/../b', '/absolute', 'a//b', 'a/', '%2e%2e%2fb', String.raw`a\b`, '%zz', 'a/'.repeat(16) + 'a'])(
+      'rejects the invalid folder path %s',
+      async (path) => {
+        mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, direct: true } }));
+        mocks.systemMetadata.get.mockResolvedValue(routedTemplate);
+
+        await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.photo, undefined, { path })).rejects.toThrow(
+          'Invalid photo folder path',
+        );
+        expect(mocks.asset.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['without the proxy token', { folders: {}, proxyToken }, routedTemplate],
+      ['without source routing', undefined, routedTemplate],
+      ['without the storage template', { folders: {}, direct: true }, { storageTemplate: { enabled: false } }],
+      [
+        'with a template ignoring the folder',
+        { folders: {}, direct: true },
+        { storageTemplate: { enabled: true, template: '{{y}}/{{filename}}' } },
+      ],
+    ])('rejects a folder path %s', async (_, photoSource, config) => {
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource }));
+      mocks.systemMetadata.get.mockResolvedValue(config);
+
+      await expect(
+        sut.uploadAsset(authStub.user1, createDto, fileStub.photo, undefined, { path: 'Archive' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mocks.asset.create).not.toHaveBeenCalled();
+    });
+
     it.each([
       [
         { sourceId: 'tablet', proxyToken },

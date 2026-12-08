@@ -70,6 +70,12 @@ program
       .env('IMMICH_VISIBILITY'),
   )
   .addOption(
+    new Option(
+      '--to <folder>',
+      'Server folder to file the uploads under, keeping subfolders (needs photo source routing)',
+    ).env('IMMICH_UPLOAD_TO'),
+  )
+  .addOption(
     new Option('-n, --dry-run', "Don't perform any actions, just show what will be done")
       .env('IMMICH_DRY_RUN')
       .default(false)
@@ -99,6 +105,12 @@ program
       .implies({ progress: false }),
   )
   .argument('[paths...]', 'One or more paths to assets to be uploaded')
-  .action((paths, options) => upload(paths, program.opts(), options));
+  .action((paths, options, command) => {
+    // A blank variable, as left by compose files, means no destination
+    if (command.getOptionValueSource('to') === 'env' && !options.to.trim()) {
+      delete options.to;
+    }
+    return upload(paths, program.opts(), options);
+  });
 
 program.parse(process.argv);

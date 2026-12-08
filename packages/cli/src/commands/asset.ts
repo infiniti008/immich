@@ -18,7 +18,7 @@ import { Matcher, watch as watchFs } from 'chokidar';
 import { MultiBar, Presets, SingleBar } from 'cli-progress';
 import { chunk } from 'lodash-es';
 import micromatch from 'micromatch';
-import { Stats, createReadStream, existsSync } from 'node:fs';
+import { Stats, createReadStream, existsSync, statSync } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
 import path, { basename } from 'node:path';
 import { Queue } from 'src/queue.js';
@@ -40,6 +40,9 @@ export interface UploadOptionsDto {
   deleteDuplicates?: boolean;
   album?: boolean;
   albumName?: string;
+  to?: string;
+  // The paths given on the command line, which folder structure is relative to
+  roots?: string[];
   visibility?: AssetVisibility;
   includeHidden?: boolean;
   concurrency: number;
@@ -137,6 +140,24 @@ export const startWatch = async (
 };
 
 export const upload = async (paths: string[], baseOptions: BaseOptions, options: UploadOptionsDto) => {
+  if (options.to !== undefined) {
+    options.to = normalizeDestination(options.to);
+    // A server without folder routing ignores the destination, so the local files must stay
+    if (options.delete || options.deleteDuplicates) {
+      throw new Error('--to cannot be combined with --delete or --delete-duplicates');
+    }
+    // Subfolders cannot be derived from a glob pattern
+    const missing = paths.find((input) => !statSync(input, { throwIfNoEntry: false }));
+    if (missing !== undefined) {
+      throw new Error(`--to needs existing files or folders, not "${missing}"`);
+    }
+  }
+  const directories = paths.filter((input) => statSync(input, { throwIfNoEntry: false })?.isDirectory());
+  options.roots = [...new Set(directories.map((directory) => path.resolve(directory)))];
+  if (options.to || (options.album && !options.albumName)) {
+    assertDistinctNames(options.roots);
+  }
+
   await authenticate(baseOptions);
   await requirePermissions([Permission.AssetUpload]);
 
@@ -149,6 +170,11 @@ export const upload = async (paths: string[], baseOptions: BaseOptions, options:
       console.log('No files found, exiting');
       return;
     }
+  }
+
+  if (options.to) {
+    validateDestinations(scanFiles, options);
+    printDestinations(scanFiles, options);
   }
 
   if (options.watch) {
@@ -404,11 +430,8 @@ export const uploadFiles = async (files: string[], options: UploadOptionsDto): P
   return newAssets;
 };
 
-const uploadFile = async (
-  input: string,
-  stats: Stats,
-  { visibility }: UploadOptionsDto,
-): Promise<AssetMediaResponseDto> => {
+const uploadFile = async (input: string, stats: Stats, options: UploadOptionsDto): Promise<AssetMediaResponseDto> => {
+  const { visibility } = options;
   const { baseUrl, headers } = defaults;
 
   const formData = new FormData();
@@ -435,7 +458,9 @@ const uploadFile = async (
   const response = await fetch(`${baseUrl}/assets`, {
     method: 'post',
     redirect: 'error',
-    headers: headers as Record<string, string>,
+    headers: options.to
+      ? withDestination(headers as Record<string, string>, getDestination(input, options))
+      : (headers as Record<string, string>),
     body: formData,
     // eslint-disable-next-line unicorn/no-null
     window: null,
@@ -599,5 +624,106 @@ const updateAlbums = async (assets: Asset[], options: UploadOptionsDto) => {
 // - Windows: `D:\\test\\Filename.txt` or `D:/test/Filename.txt`
 // - Unix: `/test/Filename.txt`
 export const getAlbumName = (filepath: string, options: UploadOptionsDto) => {
-  return options.albumName ?? path.basename(path.dirname(filepath));
+  if (options.albumName !== undefined) {
+    return options.albumName;
+  }
+
+  // Nested folders are named by their whole path, so equally named subfolders stay apart
+  const subfolders = getSubfolders(filepath, options);
+  return subfolders.length > 0 ? subfolders.join(' / ') : path.basename(path.resolve(path.dirname(filepath)));
+};
+
+// The folders between the uploaded directory and the file, empty for files given directly.
+// With several directories their own names come first, so equally named subfolders stay apart
+const getSubfolders = (filepath: string, { roots = [] }: UploadOptionsDto): string[] => {
+  const directory = path.resolve(path.dirname(filepath));
+  const [match] = roots
+    .map((root) => ({ root: path.resolve(root), relative: path.relative(path.resolve(root), directory) }))
+    .filter(({ relative }) => relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    // the closest of overlapping roots
+    .toSorted((a, b) => a.relative.length - b.relative.length);
+
+  if (!match) {
+    return [];
+  }
+
+  const subfolders = match.relative ? match.relative.split(path.sep) : [];
+  return roots.length > 1 ? [path.basename(match.root), ...subfolders] : subfolders;
+};
+
+// Several uploaded folders are told apart by their names, so equal names would silently merge them
+export const assertDistinctNames = (roots: string[]) => {
+  const names = roots.map((root) => path.basename(root).normalize('NFC'));
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  if (repeated !== undefined) {
+    throw new Error(`Several folders are named "${repeated}", upload them separately`);
+  }
+};
+
+export const normalizeDestination = (destination: string) => {
+  const segments = destination.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..')) {
+    throw new Error(`Invalid destination folder: "${destination}"`);
+  }
+
+  return segments.join('/');
+};
+
+export const getDestination = (filepath: string, options: UploadOptionsDto) =>
+  [options.to, ...getSubfolders(filepath, options)].join('/').normalize('NFC');
+
+// The same rules the server applies to the folder path, so nothing is sent that it would reject
+const isValidFolderName = (name: string) =>
+  name.length > 0 &&
+  name.trim() === name &&
+  !name.endsWith('.') &&
+  // eslint-disable-next-line no-control-regex
+  !/[/?<>\\:*|"\u{0}-\u{1F}\u{80}-\u{9F}]/u.test(name) &&
+  !/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(name) &&
+  Buffer.byteLength(name) <= 255;
+
+const MAX_DESTINATION_DEPTH = 16;
+const MAX_DESTINATION_BYTES = 1024;
+
+export const validateDestinations = (files: string[], options: UploadOptionsDto) => {
+  const invalid = [...new Set(files.map((filepath) => getDestination(filepath, options)))].filter((destination) => {
+    const segments = destination.split('/');
+    return (
+      segments.length > MAX_DESTINATION_DEPTH ||
+      Buffer.byteLength(destination) > MAX_DESTINATION_BYTES ||
+      segments.some((segment) => !isValidFolderName(segment))
+    );
+  });
+
+  if (invalid.length > 0) {
+    throw new Error(
+      `The server does not accept these folder names, rename them first:\n  ${invalid.toSorted().join('\n  ')}`,
+    );
+  }
+};
+
+// Replaces a destination given as a custom header, which would otherwise be joined with this one
+const withDestination = (headers: Record<string, string>, destination: string) => ({
+  ...Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'x-photo-path')),
+  'x-photo-path': encodePhotoPath(destination),
+});
+
+// Slashes stay readable, everything else is encoded to fit into an HTTP header
+const encodePhotoPath = (destination: string) =>
+  destination
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+
+const printDestinations = (files: string[], options: UploadOptionsDto) => {
+  const counts = new Map<string, number>();
+  for (const filepath of files) {
+    const destination = getDestination(filepath, options);
+    counts.set(destination, (counts.get(destination) ?? 0) + 1);
+  }
+
+  console.log('Destination folders on the server (files already there are not moved):');
+  for (const [destination, count] of [...counts].toSorted(([a], [b]) => a.localeCompare(b))) {
+    console.log(`  ${destination} (${count} file${s(count)})`);
+  }
 };

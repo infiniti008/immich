@@ -15,13 +15,17 @@ import {
 import createFetchMock from 'vitest-fetch-mock';
 
 import {
+  assertDistinctNames,
   checkForDuplicates,
   deleteFiles,
   findSidecar,
   getAlbumName,
+  getDestination,
+  normalizeDestination,
   startWatch,
   uploadFiles,
   UploadOptionsDto,
+  validateDestinations,
 } from 'src/commands/asset';
 
 vi.mock('@immich/sdk');
@@ -35,10 +39,66 @@ describe('getAlbumName', () => {
     expect(getAlbumName('D:/parentfolder/test/Filename.txt', {} as UploadOptionsDto)).toBe('test');
   });
 
+  it('names nested folders by their path inside the uploaded folder', () => {
+    const options = { roots: ['/photos/archive'] } as UploadOptionsDto;
+    expect(getAlbumName('/photos/archive/2019/Summer/a.jpg', options)).toBe('2019 / Summer');
+    expect(getAlbumName('/photos/archive/a.jpg', options)).toBe('archive');
+  });
+
   it('has higher priority to return `albumName` in `options`', () => {
     expect(getAlbumName('/parentfolder/test/Filename.txt', { albumName: 'example' } as UploadOptionsDto)).toBe(
       'example',
     );
+  });
+});
+
+describe('getDestination', () => {
+  const options = { to: 'Old photos', roots: ['/photos/archive'] } as UploadOptionsDto;
+
+  it('keeps the folder structure below the uploaded folder', () => {
+    expect(getDestination('/photos/archive/2019/Summer/a.jpg', options)).toBe('Old photos/2019/Summer');
+    expect(getDestination('/photos/archive/a.jpg', options)).toBe('Old photos');
+  });
+
+  it('files directly given files into the destination itself', () => {
+    expect(getDestination('/elsewhere/a.jpg', options)).toBe('Old photos');
+  });
+
+  it.each(['', '/', '..', 'a/../b'])('rejects the destination "%s"', (destination) => {
+    expect(() => normalizeDestination(destination)).toThrow('Invalid destination folder');
+  });
+
+  it('keeps the names of several uploaded folders', () => {
+    const several = { to: 'Archive', roots: ['/photos/2019', '/photos/2020'] } as UploadOptionsDto;
+    expect(getDestination('/photos/2019/Summer/a.jpg', several)).toBe('Archive/2019/Summer');
+    expect(getDestination('/photos/2020/a.jpg', several)).toBe('Archive/2020');
+    expect(getAlbumName('/photos/2019/Summer/a.jpg', several)).toBe('2019 / Summer');
+  });
+
+  it.each(['Trip: Rome', 'Misc.', 'con', ' padded', 'a'.repeat(256)])('reports the folder "%s"', (folder) => {
+    expect(() => validateDestinations([`/photos/archive/${folder}/a.jpg`], options)).toThrow(
+      'does not accept these folder names',
+    );
+  });
+
+  it('refuses several folders with the same name', () => {
+    expect(() => assertDistinctNames(['/a/DCIM', '/b/DCIM'])).toThrow('Several folders are named "DCIM"');
+    expect(() => assertDistinctNames(['/a/2019', '/a/2020'])).not.toThrow();
+  });
+
+  it('reports a path that is too long as a whole', () => {
+    const deep = Array.from({ length: 6 }, () => 'a'.repeat(200)).join('/');
+    expect(() => validateDestinations([`/photos/archive/${deep}/a.jpg`], options)).toThrow(
+      'does not accept these folder names',
+    );
+  });
+
+  it('accepts ordinary folder names', () => {
+    expect(() => validateDestinations(['/photos/archive/2019/Лето & море/a.jpg'], options)).not.toThrow();
+  });
+
+  it('ignores redundant slashes', () => {
+    expect(normalizeDestination('/Old photos//2019/')).toBe('Old photos/2019');
   });
 });
 
@@ -62,6 +122,25 @@ describe('uploadFiles', () => {
 
     fetchMocker.enableMocks();
     fetchMocker.resetMocks();
+  });
+
+  it('replaces a destination given as a custom header', async () => {
+    vi.mocked(defaults).headers = { 'x-api-key': apiKey, 'X-Photo-Path': 'Phone' };
+    fetchMocker.doMockOnce(() => ({ status: 200, body: JSON.stringify({ id: 'id', status: 'created' }) }));
+
+    await uploadFiles([testFilePath], { concurrency: 1, to: 'Archive' });
+
+    expect(fetchMocker.mock.calls.at(-1)?.[1]?.headers).toEqual({ 'x-api-key': apiKey, 'x-photo-path': 'Archive' });
+  });
+
+  it('sends the encoded destination folder', async () => {
+    fetchMocker.doMockOnce(() => ({ status: 200, body: JSON.stringify({ id: 'id', status: 'created' }) }));
+
+    await uploadFiles([testFilePath], { concurrency: 1, to: 'Старые фото/2019' });
+
+    expect(fetchMocker.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+      'x-photo-path': `${encodeURIComponent('Старые фото')}/2019`,
+    });
   });
 
   it('returns new assets when upload file is successful', async () => {

@@ -49,6 +49,7 @@ describe(AssetMediaController.name, () => {
       const { status } = await request(ctx.getHttpServer())
         .post('/assets')
         .set('x-photo-source', 'tablet')
+        .set('x-photo-path', 'Archive/2019')
         .set('x-photo-source-proxy-token', 'test-token')
         .attach('assetData', assetData, filename)
         .field({
@@ -61,7 +62,7 @@ describe(AssetMediaController.name, () => {
         expect.objectContaining({ metadata: [mobileMetadata] }),
         expect.objectContaining({ originalName: 'example.png' }),
         undefined,
-        { sourceId: 'tablet', proxyToken: 'test-token' },
+        { sourceId: 'tablet', path: 'Archive/2019', proxyToken: 'test-token' },
       );
 
       expect(status).toBe(200);
@@ -125,7 +126,7 @@ describe(AssetMediaController.name, () => {
         }),
         expect.objectContaining({ originalName: 'example.png' }),
         undefined,
-        { sourceId: undefined, proxyToken: undefined },
+        { sourceId: undefined, path: undefined, proxyToken: undefined },
       );
     });
 

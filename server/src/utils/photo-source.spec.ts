@@ -1,4 +1,16 @@
-import { getTrustedPhotoSourceId } from 'src/utils/photo-source.js';
+import { getTrustedPhotoSourceId, parsePhotoPathHeader } from 'src/utils/photo-source.js';
+
+describe('parsePhotoPathHeader', () => {
+  it('rejects raw non-ASCII values, which arrive garbled', () => {
+    expect(parsePhotoPathHeader(Buffer.from('Café').toString('latin1'))).toBeUndefined();
+    expect(parsePhotoPathHeader(encodeURIComponent('Café'))).toBe('Café');
+  });
+
+  it('limits the total length of the path', () => {
+    expect(parsePhotoPathHeader(Array.from({ length: 5 }, () => 'a'.repeat(204)).join('/'))).toBeDefined();
+    expect(parsePhotoPathHeader(Array.from({ length: 5 }, () => 'a'.repeat(205)).join('/'))).toBeUndefined();
+  });
+});
 
 describe(getTrustedPhotoSourceId.name, () => {
   const proxyToken = 'a'.repeat(64);

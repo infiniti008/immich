@@ -1,6 +1,6 @@
 import { Stats } from 'node:fs';
 import { SystemConfig, defaults } from 'src/dtos/config.dto.js';
-import { AssetMetadataKey, AssetPathType, AssetType, JobStatus, SystemMetadataKey } from 'src/enum.js';
+import { AssetFileType, AssetMetadataKey, AssetPathType, AssetType, JobStatus, SystemMetadataKey } from 'src/enum.js';
 import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
@@ -102,6 +102,30 @@ describe(StorageTemplateService.name, () => {
       await expect(sut.movePhotoSourceBatch('phone', dto)).resolves.toMatchObject({ moved: 0, failed: 1 });
       expect(mocks.move.create).not.toHaveBeenCalled();
       expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
+    });
+
+    it('should tag a moved original even when its sidecar cannot be moved', async () => {
+      setup('{{storageSource}}/{{filename}}');
+      const asset = {
+        ...getForStorageTemplate({ ...still, livePhotoVideoId: null }),
+        files: [{ id: 'sidecar', type: AssetFileType.Sidecar, path: `${still.originalPath}.xmp`, isEdited: false }],
+      };
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(asset as never);
+      // the original arrives, the sidecar does not
+      const arrived = new Set<string>();
+      mocks.storage.rename.mockImplementation((_, to) => {
+        if (!to.endsWith('.xmp')) {
+          arrived.add(to);
+        }
+        return Promise.resolve();
+      });
+      mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(arrived.has(path)));
+      mocks.move.create.mockImplementation((move) => Promise.resolve({ id: 'move', ...move } as never));
+
+      await expect(sut.movePhotoSourceBatch('phone', dto)).resolves.toMatchObject({ failed: 1 });
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(still.id, [
+        { key: AssetMetadataKey.PhotoSource, value: { sourceId: 'phone', folder: 'Trip' } },
+      ]);
     });
 
     it('should reject a folder name that only matches an unrelated path segment', async () => {
@@ -417,6 +441,21 @@ describe(StorageTemplateService.name, () => {
 
       await sut.moveAsset(getForStorageTemplate(stale), { storageLabel: null, filename: 'photo.jpg' });
       expect(mocks.move.create).toHaveBeenCalledWith(expect.objectContaining({ oldPath: current.originalPath }));
+    });
+
+    it('should render the path from the current row rather than a stale one', async () => {
+      const user = UserFactory.create();
+      const stale = AssetFactory.from({ originalPath: '/data/upload/a.jpg', originalFileName: 'before.jpg' })
+        .owner(user)
+        .exif()
+        .build();
+      const current = { ...getForStorageTemplate(stale), originalFileName: 'after.jpg' };
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(current);
+
+      await sut.moveAsset(getForStorageTemplate(stale), { storageLabel: null, filename: 'before.jpg' });
+      expect(mocks.move.create).toHaveBeenCalledWith(
+        expect.objectContaining({ newPath: expect.stringContaining('after') }),
+      );
     });
 
     it('should not move an asset to a sibling of the library folder', async () => {
