@@ -66,6 +66,11 @@ export class SystemConfigService extends BaseService {
         .filter(([, entry]) => entry.registered)
         .map(([id]) => id),
     ]);
+    for (const [id, entry] of Object.entries(settings ?? {})) {
+      if (entry.removed) {
+        sourceIds.delete(id);
+      }
+    }
 
     return {
       direct: Boolean(photoSource.direct),
@@ -161,6 +166,30 @@ export class SystemConfigService extends BaseService {
     });
   }
 
+  // Files that are already stored keep their folder. Later uploads with this ID are treated as unknown.
+  async deletePhotoSource(sourceId: string): Promise<void> {
+    const { photoSource } = this.configRepository.getEnv();
+    if (!photoSource) {
+      throw new NotFoundException('Photo source not found');
+    }
+
+    await this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
+      const settings = { ...(await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) };
+      const folder = getPhotoSourceFolder(photoSource, settings, sourceId);
+      if (!folder) {
+        throw new NotFoundException('Photo source not found');
+      }
+
+      if (Object.hasOwn(photoSource.folders, sourceId)) {
+        // Sources from the environment would reappear unless the removal is remembered
+        settings[sourceId] = { name: folder, folder, previousFolders: [], removed: true };
+      } else {
+        delete settings[sourceId];
+      }
+      await this.systemMetadataRepository.set(SystemMetadataKey.PhotoSources, settings);
+    });
+  }
+
   private async validatePhotoSourceFolder(
     config: PhotoSourceConfig,
     settings: Record<string, PhotoSourceSettings>,
@@ -174,9 +203,15 @@ export class SystemConfigService extends BaseService {
         .filter(([id]) => id !== sourceId && !Object.hasOwn(settings, id))
         .map(([, initial]) => initial),
       ...Object.entries(settings)
-        .filter(([id]) => id !== sourceId)
+        .filter(([id, entry]) => id !== sourceId && !entry.removed)
         .flatMap(([, entry]) => [entry.folder, ...entry.previousFolders]),
-      ...history.filter((record) => record.sourceId !== sourceId).map((record) => record.folder),
+      // Folders of deleted sources are free to be assigned again
+      ...history
+        .filter(
+          (record) =>
+            record.sourceId !== sourceId && record.sourceId && getPhotoSourceFolder(config, settings, record.sourceId),
+        )
+        .map((record) => record.folder),
     ];
     if (reserved.some((name) => photoFolderKey(name) === photoFolderKey(folder))) {
       throw new BadRequestException('Folder is reserved or belongs to another photo source');

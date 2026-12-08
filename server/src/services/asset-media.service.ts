@@ -156,7 +156,9 @@ export class AssetMediaService extends BaseService {
       }
 
       const { photoSource } = this.configRepository.getEnv();
-      const sourceId = photoSource ? getTrustedPhotoSourceId(photoSource, sourceHeaders) : undefined;
+      // Anonymous uploads through a shared link must not choose a device folder
+      const sourceId =
+        photoSource && !auth.sharedLink ? getTrustedPhotoSourceId(photoSource, sourceHeaders) : undefined;
       const sourceFolder =
         photoSource && sourceId
           ? getPhotoSourceFolder(

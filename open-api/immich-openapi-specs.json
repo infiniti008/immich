@@ -585,6 +585,53 @@
       }
     },
     "/admin/config/photo-sources/{sourceId}": {
+      "delete": {
+        "description": "Stop routing uploads for this source. Stored files are not moved or deleted.",
+        "operationId": "deletePhotoSource",
+        "parameters": [
+          {
+            "name": "sourceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete a photo source",
+        "tags": [
+          "Config (admin)"
+        ],
+        "x-immich-admin-only": true,
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          },
+          {
+            "version": "v3.4.2",
+            "state": "Alpha"
+          }
+        ],
+        "x-immich-permission": "adminConfig.update",
+        "x-immich-state": "Alpha"
+      },
       "put": {
         "description": "Update the source name and the folder for future uploads without moving existing files.",
         "operationId": "updatePhotoSource",

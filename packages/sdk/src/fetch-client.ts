@@ -4128,6 +4128,17 @@ export function createPhotoSource({ photoSourceUpdateDto }: {
     })));
 }
 /**
+ * Delete a photo source
+ */
+export function deletePhotoSource({ sourceId }: {
+    sourceId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/admin/config/photo-sources/${encodeURIComponent(sourceId)}`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
  * Update a photo source
  */
 export function updatePhotoSource({ sourceId, photoSourceUpdateDto }: {

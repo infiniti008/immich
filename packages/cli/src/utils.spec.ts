@@ -349,6 +349,16 @@ describe('parseHeaders', () => {
     expect(parseHeaders()).toEqual({});
   });
 
+  it('skips empty values', () => {
+    expect(parseHeaders(['', '  '])).toEqual({});
+  });
+
+  it('refuses the API key and illegal names without repeating the value', () => {
+    expect(() => parseHeaders(['X-Api-Key: other'])).toThrow('Use --key');
+    expect(() => parseHeaders(['My Header: secret'])).toThrow(/^Invalid header, it contains/);
+    expect(() => parseHeaders(['secret'])).toThrow(/^Invalid header, expected "Name: value"$/);
+  });
+
   it('rejects a value without a name', () => {
     expect(() => parseHeaders(['tablet'])).toThrow('Invalid header');
     expect(() => parseHeaders([': tablet'])).toThrow('Invalid header');

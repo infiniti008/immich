@@ -1,6 +1,5 @@
 import {
   ApiKeyResponseDto,
-  defaults,
   getMyApiKey,
   getMyUser,
   init,
@@ -78,23 +77,37 @@ Please make sure your API key has the correct permissions.`,
   process.exit(1);
 };
 
+// Header values may be secrets, so error messages never repeat them
 export const parseHeaders = (values: string[] = []) =>
   Object.fromEntries(
-    values.map((value) => {
-      const separator = value.indexOf(':');
-      const name = value.slice(0, separator).trim();
-      if (separator === -1 || !name) {
-        throw new Error(`Invalid header "${value}", expected "Name: value"`);
-      }
-      return [name, value.slice(separator + 1).trim()];
-    }),
+    values
+      .filter((value) => value.trim())
+      .map((value) => {
+        const separator = value.indexOf(':');
+        const name = value.slice(0, separator).trim();
+        const content = value.slice(separator + 1).trim();
+        if (separator === -1 || !name) {
+          throw new Error('Invalid header, expected "Name: value"');
+        }
+        if (name.toLowerCase() === 'x-api-key') {
+          throw new Error('Use --key to set the API key');
+        }
+        try {
+          new Headers([[name, content]]);
+        } catch {
+          throw new Error('Invalid header, it contains characters that are not allowed in HTTP headers');
+        }
+        return [name, content];
+      }),
   );
 
 export const connect = async (url: string, key: string, headers: Record<string, string> = {}) => {
   const wellKnownUrl = new URL('.well-known/immich', url);
   try {
     // eslint-disable-next-line unicorn/prefer-await
-    const wellKnown = (await fetch(wellKnownUrl).then((response) => response.json())) as { api: { endpoint: string } };
+    const wellKnown = (await fetch(wellKnownUrl, { headers }).then((response) => response.json())) as {
+      api: { endpoint: string };
+    };
     const endpoint = new URL(wellKnown.api.endpoint, url).href;
     if (endpoint !== url) {
       console.debug(`Discovered API at ${endpoint}`);
@@ -104,8 +117,7 @@ export const connect = async (url: string, key: string, headers: Record<string, 
     // noop
   }
 
-  init({ baseUrl: url, apiKey: key });
-  Object.assign(defaults.headers, headers);
+  init({ baseUrl: url, apiKey: key, headers });
 
   const [error] = await withError(getMyUser());
   if (isHttpError(error) || isMalformedResponseError(error)) {

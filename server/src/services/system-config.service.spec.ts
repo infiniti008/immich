@@ -338,6 +338,23 @@ describe(SystemConfigService.name, () => {
       expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
 
+    it('deletes a registered source and remembers the removal of a configured one', async () => {
+      mocks.systemMetadata.get.mockResolvedValue({
+        'src-1': { name: 'A', folder: 'A', previousFolders: [], registered: true },
+      });
+
+      await sut.deletePhotoSource('src-1');
+      expect(mocks.systemMetadata.set).toHaveBeenLastCalledWith(SystemMetadataKey.PhotoSources, {});
+
+      await sut.deletePhotoSource('tablet');
+      expect(mocks.systemMetadata.set).toHaveBeenLastCalledWith(
+        SystemMetadataKey.PhotoSources,
+        expect.objectContaining({ tablet: expect.objectContaining({ removed: true }) }),
+      );
+
+      await expect(sut.deletePhotoSource('unknown')).rejects.toThrow('Photo source not found');
+    });
+
     it('registers a short source without an address in direct mode', async () => {
       mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, direct: true } }));
       await expect(sut.getPhotoSources()).resolves.toMatchObject({ direct: true, canCreate: true });

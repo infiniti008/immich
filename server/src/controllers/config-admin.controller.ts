@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import { AdminConfigDto } from 'src/dtos/config.dto.js';
@@ -116,5 +116,17 @@ export class ConfigAdminController {
     @Body() dto: PhotoSourceUpdateDto,
   ): Promise<PhotoSourceUpdateDto> {
     return this.service.updatePhotoSource(sourceId, dto);
+  }
+
+  @Delete('photo-sources/:sourceId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Authenticated({ permission: Permission.AdminConfigUpdate, admin: true })
+  @Endpoint({
+    summary: 'Delete a photo source',
+    description: 'Stop routing uploads for this source. Stored files are not moved or deleted.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  deletePhotoSource(@Param('sourceId') sourceId: string): Promise<void> {
+    return this.service.deletePhotoSource(sourceId);
   }
 }

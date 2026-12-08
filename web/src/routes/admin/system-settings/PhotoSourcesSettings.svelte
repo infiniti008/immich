@@ -2,6 +2,7 @@
   import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
   import {
     createPhotoSourceMutation,
+    deletePhotoSourceMutation,
     getAdminConfigQuery,
     getPhotoSourceMovePreviewQuery,
     getPhotoSourcesQuery,
@@ -16,6 +17,8 @@
   const query = createQuery(getPhotoSourcesQuery);
   const update = createMutation(updatePhotoSourceMutation);
   const create = createMutation(createPhotoSourceMutation);
+  const remove = createMutation(deletePhotoSourceMutation);
+  let removing = $state<string>();
   const config = createPreloadedQuery(getAdminConfigQuery);
   const routingActive = $derived(
     config.data.storageTemplate.enabled && config.data.storageTemplate.template.includes('storageSource'),
@@ -34,7 +37,7 @@
   const preview = createQuery(() => getPhotoSourceMovePreviewQuery(moveSource));
   const movePlan = $derived(routingActive && preview.isSuccess && !preview.isFetching ? preview.data : undefined);
   const moveCount = $derived(movePlan?.folders.reduce((count, row) => count + row.count, 0) ?? 0);
-  const saving = $derived(create.isPending || update.isPending);
+  const saving = $derived(create.isPending || update.isPending || remove.isPending);
   const dateFormatter = $derived(
     new Intl.DateTimeFormat($locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' }),
   );
@@ -80,6 +83,22 @@
     update.mutate([{ sourceId: editing, photoSourceUpdateDto }], {
       onSuccess: () => (editing = undefined),
     });
+  }
+
+  function startRemove(sourceId: string) {
+    createdValue = undefined;
+    editing = undefined;
+    creating = false;
+    moveSource = undefined;
+    removing = sourceId;
+  }
+
+  function confirmRemove(sourceId: string) {
+    if (saving || moving) {
+      return;
+    }
+
+    remove.mutate([{ sourceId }], { onSuccess: () => (removing = undefined) });
   }
 
   function startMove(sourceId: string) {
@@ -225,6 +244,18 @@
                 {$t('edit')}
               </Button>
             {/if}
+            {#if removing !== source.id}
+              <Button
+                size="small"
+                variant="outline"
+                color="danger"
+                disabled={saving || moving}
+                aria-label={`${$t('delete')}: ${source.name}`}
+                onclick={() => startRemove(source.id)}
+              >
+                {$t('delete')}
+              </Button>
+            {/if}
           </div>
         </div>
 
@@ -270,6 +301,19 @@
           {/if}
         </dl>
 
+        {#if removing === source.id}
+          <div class="mt-4 flex flex-col gap-3 border-t border-primary/20 pt-4">
+            <p>{$t('admin.photo_source_delete_confirm')}</p>
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" disabled={saving} onclick={() => (removing = undefined)}>
+                {$t('cancel')}
+              </Button>
+              <Button color="danger" disabled={saving || moving} onclick={() => confirmRemove(source.id)}>
+                {$t('delete')}
+              </Button>
+            </div>
+          </div>
+        {/if}
         {#if editing === source.id}
           <div class="mt-4 border-t border-primary/20 pt-4">
             {@render sourceEditor(source)}

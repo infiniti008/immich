@@ -6,6 +6,7 @@ import {
   connect,
   getAuthFilePath,
   logError,
+  parseHeaders,
   requirePermissions,
   withError,
   writeAuthFile,
@@ -16,7 +17,7 @@ export const login = async (url: string, key: string, options: BaseOptions) => {
 
   const { configDirectory: configDir } = options;
 
-  await connect(url, key);
+  await connect(url, key, parseHeaders(options.header));
   await requirePermissions([Permission.UserRead]);
 
   const [error, user] = await withError(getMyUser());

@@ -5,6 +5,7 @@ import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
 import {
   createPhotoSource,
+  deletePhotoSource,
   getAdminConfig,
   getAdminConfigDefaults,
   getPhotoSourceMovePreview,
@@ -45,6 +46,12 @@ export const updatePhotoSourceMutation = () =>
 
 export const createPhotoSourceMutation = () =>
   asMutation(createPhotoSource, {
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: getPhotoSourcesQuery().queryKey }),
+    meta: { success: { toast: 'settings_saved' }, error: { toast: 'errors.unable_to_save_settings' } },
+  });
+
+export const deletePhotoSourceMutation = () =>
+  asMutation(deletePhotoSource, {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: getPhotoSourcesQuery().queryKey }),
     meta: { success: { toast: 'settings_saved' }, error: { toast: 'errors.unable_to_save_settings' } },
   });

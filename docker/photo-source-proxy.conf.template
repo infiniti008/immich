@@ -5,7 +5,7 @@ map $host $immich_photo_source {
     ${PHOTO_SOURCE_TEST_TABLET_HOST} tablet;
     iphone.immich.test iphone;
     t7.immich.test redmi;
-    "~^(?<registered_photo_source>src-[a-f0-9]{16})[.]${PHOTO_SOURCE_TEST_ATTACH_DOMAIN_PATTERN}$" $registered_photo_source;
+    "~^(?<registered_photo_source>src-(?:[a-f0-9]{16}|[a-f0-9]{6}))[.]${PHOTO_SOURCE_TEST_ATTACH_DOMAIN_PATTERN}$" $registered_photo_source;
 }
 
 map $http_upgrade $immich_connection {

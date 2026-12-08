@@ -17,6 +17,7 @@ export interface PhotoSourceSettings {
   folder: string;
   previousFolders: string[];
   registered?: true;
+  removed?: true;
 }
 
 export interface PhotoSourceHeaders {
@@ -58,7 +59,7 @@ export function getPhotoSourceFolder(
   sourceId: string,
 ) {
   const entry = Object.hasOwn(settings, sourceId) ? settings[sourceId] : undefined;
-  if (entry?.registered || Object.hasOwn(config.folders, sourceId)) {
+  if (!entry?.removed && (entry?.registered || Object.hasOwn(config.folders, sourceId))) {
     return entry?.folder ?? config.folders[sourceId];
   }
 }
