@@ -23,12 +23,14 @@ import {
   QueueName,
 } from 'src/enum.js';
 import type { VectorExtension } from 'src/types.js';
+import type { PhotoSourceConfig } from 'src/utils/photo-source.js';
 
 export interface EnvData {
   host?: string;
   port: number;
   environment: ImmichEnvironment;
   configFile?: string;
+  photoSource?: PhotoSourceConfig;
   logLevel?: LogLevel;
   logFormat?: LogFormat;
 
@@ -216,6 +218,14 @@ const getEnv = (): EnvData => {
     throw new Error(messages.join('\n'));
   }
   const dto = parseResult.data;
+  const photoSourceFolders = dto.IMMICH_PHOTO_SOURCE_FOLDERS;
+  const addressTemplate = dto.IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE;
+  const proxyToken = dto.IMMICH_PHOTO_SOURCE_PROXY_TOKEN;
+  if (Boolean(photoSourceFolders || addressTemplate) !== Boolean(proxyToken)) {
+    throw new Error(
+      'IMMICH_PHOTO_SOURCE_PROXY_TOKEN and either IMMICH_PHOTO_SOURCE_FOLDERS or IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE must be set together',
+    );
+  }
 
   const includedWorkers = asSet(dto.IMMICH_WORKERS_INCLUDE, [ImmichWorker.Api, ImmichWorker.Microservices]);
   const excludedWorkers = asSet(dto.IMMICH_WORKERS_EXCLUDE, []);
@@ -296,6 +306,14 @@ const getEnv = (): EnvData => {
     port: dto.IMMICH_PORT || 2283,
     environment,
     configFile: dto.IMMICH_CONFIG_FILE,
+    photoSource: proxyToken
+      ? {
+          folders: photoSourceFolders ?? {},
+          addresses: dto.IMMICH_PHOTO_SOURCE_ADDRESSES,
+          addressTemplate,
+          proxyToken,
+        }
+      : undefined,
     logLevel: dto.IMMICH_LOG_LEVEL,
     logFormat: dto.IMMICH_LOG_FORMAT || LogFormat.Console,
 

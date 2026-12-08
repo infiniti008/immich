@@ -16,6 +16,10 @@ const resetEnv = () => {
     'IMMICH_TRUSTED_PROXIES',
     'IMMICH_API_METRICS_PORT',
     'IMMICH_MEDIA_LOCATION',
+    'IMMICH_PHOTO_SOURCE_ADDRESSES',
+    'IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE',
+    'IMMICH_PHOTO_SOURCE_FOLDERS',
+    'IMMICH_PHOTO_SOURCE_PROXY_TOKEN',
     'IMMICH_MICROSERVICES_METRICS_PORT',
     'IMMICH_TELEMETRY_INCLUDE',
     'IMMICH_TELEMETRY_EXCLUDE',
@@ -87,6 +91,31 @@ describe('getEnv', () => {
       process.env.IMMICH_MEDIA_LOCATION = './relative/path';
       expect(() => getEnv()).toThrowError('[IMMICH_MEDIA_LOCATION] Must be an absolute path');
     });
+  });
+
+  describe('photo source routing', () => {
+    it('requires both the source registry and a proxy token', () => {
+      process.env.IMMICH_PHOTO_SOURCE_FOLDERS = '{"redmi":"Redmi 14"}';
+      expect(() => getEnv()).toThrow('must be set together');
+
+      const proxyToken = 'a'.repeat(64);
+      process.env.IMMICH_PHOTO_SOURCE_PROXY_TOKEN = proxyToken;
+      process.env.IMMICH_PHOTO_SOURCE_ADDRESSES = '{"redmi":["http://redmi.immich.test:2283"]}';
+      expect(getEnv().photoSource).toEqual({
+        folders: { redmi: 'Redmi 14' },
+        addresses: { redmi: ['http://redmi.immich.test:2283'] },
+        proxyToken,
+      });
+    });
+
+    it.each(['{"redmi":"../Redmi"}', '{"redmi":"Без источника"}', '{"redmi":"Photo","tablet":"photo"}'])(
+      'rejects unsafe or ambiguous names: %s',
+      (folders) => {
+        process.env.IMMICH_PHOTO_SOURCE_FOLDERS = folders;
+        process.env.IMMICH_PHOTO_SOURCE_PROXY_TOKEN = 'a'.repeat(64);
+        expect(() => getEnv()).toThrow('[IMMICH_PHOTO_SOURCE_FOLDERS');
+      },
+    );
   });
 
   describe('IMMICH_ALLOW_EXTERNAL_PLUGINS', () => {

@@ -388,6 +388,7 @@ export enum SystemMetadataKey {
   AdminOnboarding = 'admin-onboarding',
   MaintenanceMode = 'maintenance-mode',
   SystemConfig = 'system-config',
+  PhotoSources = 'photo-sources',
   SystemFlags = 'system-flags',
   VersionCheckState = 'version-check-state',
   License = 'license',
@@ -407,6 +408,7 @@ export const UserMetadataKeySchema = z
 
 export enum AssetMetadataKey {
   MobileApp = 'mobile-app',
+  PhotoSource = 'immich-photo-source',
 }
 
 export enum UserAvatarColor {
@@ -1019,6 +1021,7 @@ export enum DatabaseLock {
   Migrations = 200,
   SystemFileMounts = 300,
   StorageTemplateMigration = 420,
+  PhotoSources = 421,
   VersionHistory = 500,
   CLIPDimSize = 512,
   Library = 1337,

@@ -1,15 +1,27 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import { AdminConfigDto } from 'src/dtos/config.dto.js';
+import {
+  PhotoSourceDto,
+  PhotoSourceMoveDto,
+  PhotoSourceMovePreviewDto,
+  PhotoSourceMoveResultDto,
+  PhotoSourceUpdateDto,
+  PhotoSourcesDto,
+} from 'src/dtos/photo-source.dto.js';
 import { ApiTag, Permission } from 'src/enum.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
+import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { SystemConfigService } from 'src/services/system-config.service.js';
 
 @ApiTags(ApiTag.ConfigAdmin)
 @Controller('admin/config')
 export class ConfigAdminController {
-  constructor(private service: SystemConfigService) {}
+  constructor(
+    private service: SystemConfigService,
+    private storageTemplateService: StorageTemplateService,
+  ) {}
 
   @Get()
   @Authenticated({ permission: Permission.AdminConfigRead, admin: true })
@@ -42,5 +54,67 @@ export class ConfigAdminController {
   })
   updateAdminConfig(@Body() dto: AdminConfigDto): Promise<AdminConfigDto> {
     return this.service.updateAdminConfig(dto);
+  }
+
+  @Get('photo-sources')
+  @Authenticated({ permission: Permission.AdminConfigRead, admin: true })
+  @Endpoint({
+    summary: 'List photo sources',
+    description: 'List configured upload sources and the folders assigned to them.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  getPhotoSources(): Promise<PhotoSourcesDto> {
+    return this.service.getPhotoSources();
+  }
+
+  @Post('photo-sources')
+  @Authenticated({ permission: Permission.AdminConfigUpdate, admin: true })
+  @Endpoint({
+    summary: 'Register a photo source',
+    description: 'Reserve a folder and provide a connection address before the first upload.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  createPhotoSource(@Body() dto: PhotoSourceUpdateDto): Promise<PhotoSourceDto> {
+    return this.service.createPhotoSource(dto);
+  }
+
+  @Get('photo-sources/:sourceId/move')
+  @Authenticated({ permission: Permission.AdminConfigRead, admin: true })
+  @Endpoint({
+    summary: 'Preview a photo source move',
+    description: 'List the tagged originals that can be moved to the current source folder.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  getPhotoSourceMovePreview(@Param('sourceId') sourceId: string): Promise<PhotoSourceMovePreviewDto> {
+    return this.storageTemplateService.getPhotoSourceMovePreview(sourceId);
+  }
+
+  @Post('photo-sources/:sourceId/move')
+  @HttpCode(HttpStatus.OK)
+  @Authenticated({ permission: Permission.AdminConfigUpdate, admin: true })
+  @Endpoint({
+    summary: 'Move a group of tagged originals',
+    description: 'Move the next group into the current source folder. Continue with the returned cursor.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  movePhotoSourceBatch(
+    @Param('sourceId') sourceId: string,
+    @Body() dto: PhotoSourceMoveDto,
+  ): Promise<PhotoSourceMoveResultDto> {
+    return this.storageTemplateService.movePhotoSourceBatch(sourceId, dto);
+  }
+
+  @Put('photo-sources/:sourceId')
+  @Authenticated({ permission: Permission.AdminConfigUpdate, admin: true })
+  @Endpoint({
+    summary: 'Update a photo source',
+    description: 'Update the source name and the folder for future uploads without moving existing files.',
+    history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
+  })
+  updatePhotoSource(
+    @Param('sourceId') sourceId: string,
+    @Body() dto: PhotoSourceUpdateDto,
+  ): Promise<PhotoSourceUpdateDto> {
+    return this.service.updatePhotoSource(sourceId, dto);
   }
 }

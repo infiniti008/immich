@@ -1,6 +1,12 @@
 import z from 'zod';
 import { ImmichEnvironmentSchema, LogFormatSchema, LogLevelSchema } from 'src/enum.js';
-import { IsIPRange } from 'src/validation.js';
+import {
+  PHOTO_SOURCE_ID,
+  UNSOURCED_PHOTO_FOLDER,
+  isPhotoSourceFolder,
+  photoFolderKey,
+} from 'src/utils/photo-source.js';
+import { IsIPRange, JsonParsed } from 'src/validation.js';
 
 // TODO import from sql-tools once the swagger plugin supports external enums
 enum DatabaseSslMode {
@@ -34,6 +40,27 @@ const trustedProxiesSchema = z
 
   .pipe(z.union([z.undefined(), IsIPRange({ requireCIDR: false })]));
 
+const photoSourceFoldersSchema = z
+  .string()
+  .transform((value, ctx): unknown => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Must be a JSON object mapping source IDs to folder names' });
+      return z.NEVER;
+    }
+  })
+  .pipe(
+    z.record(
+      z.string().regex(PHOTO_SOURCE_ID),
+      z.string().refine(isPhotoSourceFolder, 'Must be a single valid folder name'),
+    ),
+  )
+  .refine((folders) => {
+    const names = [UNSOURCED_PHOTO_FOLDER, ...Object.values(folders)].map((name) => photoFolderKey(name));
+    return names.length === new Set(names).size;
+  }, 'Folder names must be distinct and cannot use the fallback folder');
+
 export const EnvSchema = z
   .object({
     IMMICH_API_METRICS_PORT: z.coerce.number().int().optional(),
@@ -50,6 +77,22 @@ export const EnvSchema = z
     IMMICH_LOG_LEVEL: LogLevelSchema.optional(),
     IMMICH_LOG_FORMAT: LogFormatSchema.optional(),
     IMMICH_MEDIA_LOCATION: absolutePath,
+    IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE: z
+      .string()
+      .regex(
+        /^https?:\/\/\{source\}\.[a-z\d][a-z\d.-]*[a-z\d](?::\d+)?\/?$/,
+        'Use {source} as the first DNS label in an HTTP or HTTPS origin',
+      )
+      .refine((value) => URL.canParse(value.replace('{source}', 'source')), 'Invalid source origin')
+      .optional(),
+    IMMICH_PHOTO_SOURCE_ADDRESSES: JsonParsed.pipe(
+      z.record(z.string().regex(PHOTO_SOURCE_ID), z.array(z.url({ protocol: /^https?$/ }))),
+    ).optional(),
+    IMMICH_PHOTO_SOURCE_FOLDERS: photoSourceFoldersSchema.optional(),
+    IMMICH_PHOTO_SOURCE_PROXY_TOKEN: z
+      .string()
+      .regex(/^[\da-f]{64}$/, 'Must be a 32-byte hexadecimal token')
+      .optional(),
     IMMICH_MICROSERVICES_METRICS_PORT: z.coerce.number().int().optional(),
     IMMICH_ALLOW_EXTERNAL_PLUGINS: stringBool.optional(),
     IMMICH_PLUGINS_INSTALL_FOLDER: absolutePath,

@@ -1,0 +1,69 @@
+name: immich-source-test
+
+services:
+  immich-server:
+    image: immich-photo-source:3.4.2
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: immich
+      DB_DATABASE_NAME: immich
+      DB_PASSWORD: ${PHOTO_SOURCE_TEST_DB_PASSWORD:?Test database password required}
+      IMMICH_PHOTO_SOURCE_FOLDERS: '{"redmi":"Redmi 14","tablet":"Планшет & фото","iphone":"iPhone"}'
+      IMMICH_PHOTO_SOURCE_ADDRESS_TEMPLATE: 'http://{source}.${PHOTO_SOURCE_TEST_ATTACH_DOMAIN:-photos.immich.test}:12284'
+      IMMICH_PHOTO_SOURCE_ADDRESSES: >-
+        {"redmi":["http://redmi.immich.test:2283","http://t7.immich.test:2283"],
+        "tablet":["http://${PHOTO_SOURCE_TEST_TABLET_HOST:-tablet-lan.immich.test}:12284"],
+        "iphone":["http://iphone.immich.test:2283"]}
+      IMMICH_PHOTO_SOURCE_PROXY_TOKEN: ${IMMICH_PHOTO_SOURCE_PROXY_TOKEN:?Test proxy token required}
+    volumes:
+      - media:/data
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  proxy:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+        COPY photo-source-proxy.conf.template /etc/nginx/templates/default.conf.template
+    environment:
+      IMMICH_PHOTO_SOURCE_PROXY_TOKEN: ${IMMICH_PHOTO_SOURCE_PROXY_TOKEN:?Test proxy token required}
+      PHOTO_SOURCE_TEST_TABLET_HOST: ${PHOTO_SOURCE_TEST_TABLET_HOST:-tablet-lan.immich.test}
+      PHOTO_SOURCE_TEST_ATTACH_DOMAIN_PATTERN: ${PHOTO_SOURCE_TEST_ATTACH_DOMAIN_PATTERN:-photos[.]immich[.]test}
+    ports:
+      - '127.0.0.1:12283:2283'
+    networks:
+      default:
+        aliases:
+          - redmi.immich.test
+          - tablet.immich.test
+          - iphone.immich.test
+          - t7.immich.test
+    depends_on:
+      - immich-server
+
+  redis:
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+
+  database:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    environment:
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_PASSWORD: ${PHOTO_SOURCE_TEST_DB_PASSWORD:?Test database password required}
+    volumes:
+      - database:/var/lib/postgresql/data
+    shm_size: 128mb
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'immich', '-d', 'immich']
+      interval: 2s
+
+volumes:
+  media:
+  database:

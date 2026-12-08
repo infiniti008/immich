@@ -9,12 +9,13 @@ import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos
 import { AssetMediaCreateDto, AssetMediaSize, UploadFieldName } from 'src/dtos/asset-media.dto.js';
 import { MapAsset } from 'src/dtos/asset-response.dto.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
-import { AssetFileType, AssetType, AssetVisibility, CacheControl, JobName } from 'src/enum.js';
+import { AssetFileType, AssetMetadataKey, AssetType, AssetVisibility, CacheControl, JobName } from 'src/enum.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import type { UploadBody } from 'src/types.js';
 import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
+import { UNSOURCED_PHOTO_FOLDER } from 'src/utils/photo-source.js';
 import { AssetFileFactory } from 'test/factories/asset-file.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
@@ -22,6 +23,7 @@ import { authStub } from 'test/fixtures/auth.stub.js';
 import { fileStub } from 'test/fixtures/file.stub.js';
 import { userStub } from 'test/fixtures/user.stub.js';
 import { getForAsset } from 'test/mappers.js';
+import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const file1 = Buffer.from('d2947b871a706081be194569951b7db246907957', 'hex');
@@ -305,6 +307,41 @@ describe(AssetMediaService.name, () => {
   });
 
   describe('uploadAsset', () => {
+    const proxyToken = 'a'.repeat(64);
+
+    it.each([
+      [
+        { sourceId: 'tablet', proxyToken },
+        { sourceId: 'tablet', folder: 'Планшет & фото' },
+      ],
+      [
+        { sourceId: 'tablet', proxyToken: 'b'.repeat(64) },
+        { sourceId: null, folder: UNSOURCED_PHOTO_FOLDER },
+      ],
+    ])('stores the source before queuing the first metadata job (%j)', async (headers, source) => {
+      mocks.config.getEnv.mockReturnValue(
+        mockEnvData({ photoSource: { folders: { tablet: 'Прежняя папка' }, proxyToken } }),
+      );
+      mocks.systemMetadata.get.mockResolvedValue({
+        tablet: { name: 'Планшет', folder: 'Планшет & фото', previousFolders: ['Прежняя папка'] },
+      });
+      mocks.asset.create.mockResolvedValue(assetEntity);
+
+      await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.photo, undefined, headers)).resolves.toEqual({
+        id: assetEntity.id,
+        status: AssetMediaStatus.CREATED,
+      });
+
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(assetEntity.id, [
+        { key: AssetMetadataKey.PhotoSource, value: source },
+      ]);
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledBefore(mocks.job.queue);
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.AssetExtractMetadata,
+        data: { id: assetEntity.id, source: 'upload' },
+      });
+    });
+
     it('should throw an error if the quota is exceeded', async () => {
       const file = {
         uuid: 'random-uuid',

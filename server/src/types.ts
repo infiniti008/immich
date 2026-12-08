@@ -33,6 +33,7 @@ import {
   TranscodeTarget,
   UserMetadataKey,
 } from 'src/enum.js';
+import type { PhotoSourceSettings } from 'src/utils/photo-source.js';
 
 export type DeepPartial<T> = T extends Date
   ? T
@@ -552,6 +553,7 @@ export interface SystemMetadata extends Record<SystemMetadataKey, Record<string,
   [SystemMetadataKey.MediaLocation]: MediaLocation;
   [SystemMetadataKey.ReverseGeocodingState]: { lastUpdate?: string; lastImportFileName?: string };
   [SystemMetadataKey.SystemConfig]: DeepPartial<SystemConfig>;
+  [SystemMetadataKey.PhotoSources]: Record<string, PhotoSourceSettings>;
   [SystemMetadataKey.SystemFlags]: DeepPartial<SystemFlags>;
   [SystemMetadataKey.VersionCheckState]: VersionCheckMetadata;
   [SystemMetadataKey.MemoriesState]: MemoriesState;

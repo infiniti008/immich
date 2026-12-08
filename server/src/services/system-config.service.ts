@@ -1,5 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { isEqual } from 'lodash-es';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent } from 'src/decorators.js';
 import {
   AdminConfigDto,
@@ -10,11 +13,19 @@ import {
   mapPublicConfig,
   mapUserConfig,
 } from 'src/dtos/config.dto.js';
-import { BootstrapEventPriority } from 'src/enum.js';
+import { PhotoSourceDto, PhotoSourceUpdateDto, PhotoSourcesDto } from 'src/dtos/photo-source.dto.js';
+import { BootstrapEventPriority, DatabaseLock, StorageFolder, SystemMetadataKey } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { clearConfigCache } from 'src/utils/config.js';
 import { toPlainObject } from 'src/utils/object.js';
+import {
+  UNSOURCED_PHOTO_FOLDER,
+  getPhotoSourceFolder,
+  photoFolderKey,
+  type PhotoSourceConfig,
+  type PhotoSourceSettings,
+} from 'src/utils/photo-source.js';
 
 @Injectable()
 export class SystemConfigService extends BaseService {
@@ -36,6 +47,134 @@ export class SystemConfigService extends BaseService {
 
   getAdminConfigDefaults(): AdminConfigDto {
     return mapAdminConfig(defaults);
+  }
+
+  async getPhotoSources(): Promise<PhotoSourcesDto> {
+    const { photoSource } = this.configRepository.getEnv();
+    if (!photoSource) {
+      return { sources: [], canCreate: false };
+    }
+
+    const [settings, history] = await Promise.all([
+      this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources),
+      this.assetRepository.getPhotoSourceHistory(StorageCore.getBaseFolder(StorageFolder.Library) + path.sep),
+    ]);
+
+    const sourceIds = new Set([
+      ...Object.keys(photoSource.folders),
+      ...Object.entries(settings ?? {})
+        .filter(([, entry]) => entry.registered)
+        .map(([id]) => id),
+    ]);
+
+    return {
+      canCreate: Boolean(photoSource.addressTemplate),
+      sources: [...sourceIds].map((id) => {
+        const entry = settings?.[id];
+        const folder = entry?.folder ?? photoSource.folders[id];
+        const uploads = history.filter((record) => record.sourceId === id);
+        const previousFolders = new Set([...(entry?.previousFolders ?? []), ...uploads.map(({ folder }) => folder)]);
+        previousFolders.delete(folder);
+
+        return {
+          id,
+          name: entry?.name ?? folder,
+          folder,
+          addresses: this.getPhotoSourceAddresses(photoSource, id, entry),
+          lastUploadAt: uploads[0]?.lastUploadAt.toISOString() ?? null,
+          previousFolders: [...previousFolders],
+          foldersToMove: uploads
+            .filter((record) => record.folder !== folder && Number(record.movableCount) > 0)
+            .map(({ folder, movableCount }) => ({ folder, count: Number(movableCount) })),
+        };
+      }),
+    };
+  }
+
+  private getPhotoSourceAddresses(config: PhotoSourceConfig, id: string, entry?: PhotoSourceSettings): string[] {
+    if (entry?.registered && config.addressTemplate) {
+      return [config.addressTemplate.replace('{source}', () => id)];
+    }
+
+    return config.addresses && Object.hasOwn(config.addresses, id) ? config.addresses[id] : [];
+  }
+
+  async createPhotoSource(dto: PhotoSourceUpdateDto): Promise<PhotoSourceDto> {
+    const { photoSource } = this.configRepository.getEnv();
+    if (!photoSource?.addressTemplate) {
+      throw new BadRequestException('The connection address template is not configured');
+    }
+
+    return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
+      const settings = (await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) ?? {};
+      await this.validatePhotoSourceFolder(photoSource, settings, dto.folder);
+      const id = `src-${randomBytes(8).toString('hex')}`;
+      if (getPhotoSourceFolder(photoSource, settings, id)) {
+        throw new BadRequestException('Source ID already exists. Try again.');
+      }
+
+      const entry: PhotoSourceSettings = { ...dto, registered: true, previousFolders: [] };
+      await this.systemMetadataRepository.set(SystemMetadataKey.PhotoSources, { ...settings, [id]: entry });
+
+      return {
+        id,
+        ...dto,
+        addresses: this.getPhotoSourceAddresses(photoSource, id, entry),
+        lastUploadAt: null,
+        previousFolders: [],
+        foldersToMove: [],
+      };
+    });
+  }
+
+  async updatePhotoSource(sourceId: string, dto: PhotoSourceUpdateDto): Promise<PhotoSourceUpdateDto> {
+    const { photoSource } = this.configRepository.getEnv();
+    if (!photoSource) {
+      throw new NotFoundException('Photo source not found');
+    }
+
+    return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
+      const settings = (await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) ?? {};
+      const currentFolder = getPhotoSourceFolder(photoSource, settings, sourceId);
+      if (!currentFolder) {
+        throw new NotFoundException('Photo source not found');
+      }
+      await this.validatePhotoSourceFolder(photoSource, settings, dto.folder, sourceId);
+
+      const entry = settings[sourceId];
+      const previousFolders = new Set(entry?.previousFolders);
+      previousFolders.add(currentFolder);
+      previousFolders.delete(dto.folder);
+
+      await this.systemMetadataRepository.set(SystemMetadataKey.PhotoSources, {
+        ...settings,
+        [sourceId]: { ...entry, ...dto, previousFolders: [...previousFolders] },
+      });
+
+      return dto;
+    });
+  }
+
+  private async validatePhotoSourceFolder(
+    config: PhotoSourceConfig,
+    settings: Record<string, PhotoSourceSettings>,
+    folder: string,
+    sourceId?: string,
+  ) {
+    const history = await this.assetRepository.getPhotoSourceHistory();
+    const reserved = [
+      UNSOURCED_PHOTO_FOLDER,
+      ...Object.entries(config.folders)
+        .filter(([id]) => id !== sourceId && !Object.hasOwn(settings, id))
+        .map(([, initial]) => initial),
+      ...Object.entries(settings)
+        .filter(([id]) => id !== sourceId)
+        .flatMap(([, entry]) => [entry.folder, ...entry.previousFolders]),
+      ...history.filter((record) => record.sourceId !== sourceId).map((record) => record.folder),
+    ];
+    if (reserved.some((name) => photoFolderKey(name) === photoFolderKey(folder))) {
+      throw new BadRequestException('Folder is reserved or belongs to another photo source');
+    }
   }
 
   async getUserConfig(): Promise<UserConfigDto> {

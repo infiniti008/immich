@@ -1,12 +1,13 @@
 import { Stats } from 'node:fs';
 import { SystemConfig, defaults } from 'src/dtos/config.dto.js';
-import { AssetPathType, AssetType, JobStatus } from 'src/enum.js';
+import { AssetMetadataKey, AssetPathType, AssetType, JobStatus, SystemMetadataKey } from 'src/enum.js';
 import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { UserFactory } from 'test/factories/user.factory.js';
 import { userStub } from 'test/fixtures/user.stub.js';
 import { getForAlbum, getForStorageTemplate } from 'test/mappers.js';
+import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 const motionAsset = AssetFactory.from({ type: AssetType.Video }).exif().build();
@@ -24,6 +25,8 @@ describe(StorageTemplateService.name, () => {
     ({ sut, mocks } = newTestService(StorageTemplateService));
 
     mocks.systemMetadata.get.mockResolvedValue({ storageTemplate: { enabled: true } });
+    // the re-read inside moveAsset falls back to the passed asset
+    mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(void 0);
 
     sut.onConfigInit({ newConfig: defaults });
   });
@@ -54,6 +57,61 @@ describe(StorageTemplateService.name, () => {
           oldConfig: {} as SystemConfig,
         }),
       ).toThrow(/Invalid storage template.*/);
+    });
+  });
+
+  describe('movePhotoSourceBatch', () => {
+    const user = UserFactory.create();
+    const motion = AssetFactory.from({ type: AssetType.Video }).owner(user).build();
+    const still = AssetFactory.from({
+      livePhotoVideoId: motion.id,
+      originalPath: `/data/library/${user.id}/Old/photo.jpg`,
+    })
+      .owner(user)
+      .exif()
+      .build();
+    const dto = { destination: 'Trip', before: new Date(0).toISOString() };
+
+    const setup = (template: string) => {
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = template;
+      sut.onConfigInit({ newConfig: config });
+      mocks.config.getEnv.mockReturnValue(
+        mockEnvData({ photoSource: { folders: { phone: 'Trip' }, proxyToken: 'token' } }),
+      );
+      mocks.systemMetadata.get.mockImplementation((key) =>
+        Promise.resolve(
+          key === SystemMetadataKey.SystemConfig ? { storageTemplate: { enabled: true, template } } : null,
+        ),
+      );
+      mocks.user.get.mockResolvedValue(user);
+      mocks.asset.getPhotoSourceMoveBatch.mockResolvedValue([{ id: still.id }]);
+      mocks.asset.getMetadataByKey.mockResolvedValue({
+        key: AssetMetadataKey.PhotoSource,
+        value: { sourceId: 'phone', folder: 'Old' },
+        updatedAt: new Date(),
+      });
+    };
+
+    it('should leave the still in place when the Live Photo companion cannot be moved', async () => {
+      setup('{{storageSource}}/{{filename}}');
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === still.id ? still : motion)),
+      );
+
+      await expect(sut.movePhotoSourceBatch('phone', dto)).resolves.toMatchObject({ moved: 0, failed: 1 });
+      expect(mocks.move.create).not.toHaveBeenCalled();
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
+    });
+
+    it('should reject a folder name that only matches an unrelated path segment', async () => {
+      setup('Trip/{{filename}}-{{storageSource}}');
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(
+        getForStorageTemplate({ ...still, livePhotoVideoId: null }),
+      );
+
+      await expect(sut.movePhotoSourceBatch('phone', dto)).resolves.toMatchObject({ moved: 0, failed: 1 });
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
   });
 
@@ -130,8 +188,9 @@ describe(StorageTemplateService.name, () => {
       const newMotionPicturePath = `/data/library/${motionAsset.ownerId}/2022/2022-06-19/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
       const newStillPicturePath = `/data/library/${stillAsset.ownerId}/2022/2022-06-19/${stillAsset.originalFileName}`;
 
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(stillAsset));
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === stillAsset.id ? stillAsset : motionAsset)),
+      );
 
       mocks.move.create.mockResolvedValueOnce({
         id: '123',
@@ -182,8 +241,9 @@ describe(StorageTemplateService.name, () => {
       const newMotionPicturePath = `/data/library/${motionAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
       const newStillPicturePath = `/data/library/${stillAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName}`;
 
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(stillAsset));
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === stillAsset.id ? stillAsset : motionAsset)),
+      );
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({
@@ -258,6 +318,105 @@ describe(StorageTemplateService.name, () => {
         oldPath: asset.originalPath,
         pathType: AssetPathType.Original,
       });
+    });
+
+    it('should preserve already organized photos without source metadata', async () => {
+      const user = UserFactory.create();
+      const asset = AssetFactory.from({ originalPath: '/data/library/admin/Old photos/old.jpg' })
+        .owner(user)
+        .exif()
+        .build();
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = '{{{storageSource}}}/{{filename}}';
+      sut.onConfigInit({ newConfig: config });
+
+      mocks.user.get.mockResolvedValue(user);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(getForStorageTemplate(asset));
+      mocks.asset.getMetadataByKey.mockResolvedValue(undefined);
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, proxyToken: 'token' } }));
+
+      await expect(sut.handleMigrationSingle({ id: asset.id })).resolves.toBe(JobStatus.Success);
+      expect(mocks.move.create).not.toHaveBeenCalled();
+    });
+
+    it('should use the still photo source for both parts of a Live Photo', async () => {
+      const user = UserFactory.create();
+      const motion = AssetFactory.from({ type: AssetType.Video }).owner(user).exif().build();
+      const still = AssetFactory.from({ livePhotoVideoId: motion.id }).owner(user).exif().build();
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = '{{{storageSource}}}/{{filename}}';
+      sut.onConfigInit({ newConfig: config });
+
+      mocks.user.get.mockResolvedValue(user);
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === still.id ? still : motion)),
+      );
+      mocks.asset.getMetadataByKey.mockResolvedValue({
+        key: AssetMetadataKey.PhotoSource,
+        value: { sourceId: 'iphone', folder: 'iPhone & Фото' },
+        updatedAt: new Date(),
+      });
+
+      await expect(sut.handleMigrationSingle({ id: still.id })).resolves.toBe(JobStatus.Success);
+      expect(mocks.asset.getMetadataByKey.mock.calls).toEqual([
+        [still.id, AssetMetadataKey.PhotoSource],
+        [still.id, AssetMetadataKey.PhotoSource],
+      ]);
+      expect(mocks.move.create).toHaveBeenCalledTimes(2);
+      for (const [move] of mocks.move.create.mock.calls) {
+        expect(move.newPath).toContain(`/data/library/${user.id}/iPhone & Фото/`);
+      }
+    });
+
+    it('should organize untagged assets when photo source routing is not configured', async () => {
+      const user = UserFactory.create();
+      const asset = AssetFactory.from({ originalPath: '/data/library/admin/Old photos/old.jpg' })
+        .owner(user)
+        .exif()
+        .build();
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = '{{storageSource}}/{{filename}}';
+      sut.onConfigInit({ newConfig: config });
+
+      mocks.user.get.mockResolvedValue(user);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(getForStorageTemplate(asset));
+
+      await sut.handleMigrationSingle({ id: asset.id });
+      expect(mocks.move.create).toHaveBeenCalledWith(
+        expect.objectContaining({ newPath: `/data/library/${user.id}/Без источника/${asset.originalFileName}` }),
+      );
+    });
+
+    it('should not HTML escape the photo source folder', async () => {
+      const user = UserFactory.create();
+      const asset = AssetFactory.from().owner(user).exif().build();
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = '{{storageSource}}/{{filename}}';
+      sut.onConfigInit({ newConfig: config });
+
+      mocks.user.get.mockResolvedValue(user);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(getForStorageTemplate(asset));
+      mocks.asset.getMetadataByKey.mockResolvedValue({
+        key: AssetMetadataKey.PhotoSource,
+        value: { sourceId: 'tablet', folder: "Tom's & Co" },
+        updatedAt: new Date(),
+      });
+
+      await sut.handleMigrationSingle({ id: asset.id });
+      expect(mocks.move.create).toHaveBeenCalledWith(
+        expect.objectContaining({ newPath: `/data/library/${user.id}/Tom's & Co/${asset.originalFileName}` }),
+      );
+    });
+
+    it('should move from the current path rather than a stale one', async () => {
+      const user = UserFactory.create();
+      const stale = AssetFactory.from({ originalPath: '/data/upload/stale.jpg' }).owner(user).exif().build();
+      const current = { ...getForStorageTemplate(stale), originalPath: '/data/upload/current.jpg' };
+
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(current);
+
+      await sut.moveAsset(getForStorageTemplate(stale), { storageLabel: null, filename: 'photo.jpg' });
+      expect(mocks.move.create).toHaveBeenCalledWith(expect.objectContaining({ oldPath: current.originalPath }));
     });
 
     it('should not move an asset to a sibling of the library folder', async () => {
@@ -381,8 +540,9 @@ describe(StorageTemplateService.name, () => {
       sut.onConfigInit({ newConfig: config });
 
       mocks.user.get.mockResolvedValue(user);
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(assetBerlin));
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(assetLondon));
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === assetBerlin.id ? assetBerlin : assetLondon)),
+      );
 
       await expect(sut.handleMigrationSingle({ id: assetBerlin.id })).resolves.toBe(JobStatus.Success);
       await expect(sut.handleMigrationSingle({ id: assetLondon.id })).resolves.toBe(JobStatus.Success);
@@ -874,7 +1034,9 @@ describe(StorageTemplateService.name, () => {
 
       mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(stillAsset)]));
       mocks.user.getList.mockResolvedValue([userStub.user1]);
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(id === motionAsset.id ? getForStorageTemplate(motionAsset) : undefined),
+      );
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({
@@ -913,7 +1075,9 @@ describe(StorageTemplateService.name, () => {
 
       mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(stillAsset)]));
       mocks.user.getList.mockResolvedValue([user]);
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(id === motionAsset.id ? getForStorageTemplate(motionAsset) : undefined),
+      );
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({

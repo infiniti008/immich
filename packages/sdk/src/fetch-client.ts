@@ -441,6 +441,44 @@ export type AdminConfigDto = {
     trash: AdminConfigTrashDto;
     user: AdminConfigUserDto;
 };
+export type PhotoSourceDto = {
+    addresses: string[];
+    folder: string;
+    foldersToMove: {
+        count: number;
+        folder: string;
+    }[];
+    id: string;
+    lastUploadAt: string | null;
+    name: string;
+    previousFolders: string[];
+};
+export type PhotoSourcesDto = {
+    canCreate: boolean;
+    sources: PhotoSourceDto[];
+};
+export type PhotoSourceUpdateDto = {
+    folder: string;
+    name: string;
+};
+export type PhotoSourceMovePreviewDto = {
+    before: string;
+    destination: string;
+    folders: {
+        count: number;
+        folder: string;
+    }[];
+};
+export type PhotoSourceMoveDto = {
+    afterId?: string;
+    before: string;
+    destination: string;
+};
+export type PhotoSourceMoveResultDto = {
+    failed: number;
+    moved: number;
+    nextId: string | null;
+};
 export type DatabaseBackupDeleteDto = {
     /** Backup filenames to delete */
     backups: string[];
@@ -4061,6 +4099,77 @@ export function getAdminConfigDefaults(opts?: Oazapfts.RequestOpts) {
     }>("/admin/config/defaults", {
         ...opts
     }));
+}
+/**
+ * List photo sources
+ */
+export function getPhotoSources(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourcesDto;
+    }>("/admin/config/photo-sources", {
+        ...opts
+    }));
+}
+/**
+ * Register a photo source
+ */
+export function createPhotoSource({ photoSourceUpdateDto }: {
+    photoSourceUpdateDto: PhotoSourceUpdateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: PhotoSourceDto;
+    }>("/admin/config/photo-sources", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: photoSourceUpdateDto
+    })));
+}
+/**
+ * Update a photo source
+ */
+export function updatePhotoSource({ sourceId, photoSourceUpdateDto }: {
+    sourceId: string;
+    photoSourceUpdateDto: PhotoSourceUpdateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourceUpdateDto;
+    }>(`/admin/config/photo-sources/${encodeURIComponent(sourceId)}`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: photoSourceUpdateDto
+    })));
+}
+/**
+ * Preview a photo source move
+ */
+export function getPhotoSourceMovePreview({ sourceId }: {
+    sourceId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourceMovePreviewDto;
+    }>(`/admin/config/photo-sources/${encodeURIComponent(sourceId)}/move`, {
+        ...opts
+    }));
+}
+/**
+ * Move a group of tagged originals
+ */
+export function movePhotoSourceBatch({ sourceId, photoSourceMoveDto }: {
+    sourceId: string;
+    photoSourceMoveDto: PhotoSourceMoveDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourceMoveResultDto;
+    }>(`/admin/config/photo-sources/${encodeURIComponent(sourceId)}/move`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: photoSourceMoveDto
+    })));
 }
 /**
  * Delete database backup

@@ -22,6 +22,7 @@
     mdiLockOutline,
     mdiMapMarkerOutline,
     mdiPaletteOutline,
+    mdiPhoneOutline,
     mdiRobotOutline,
     mdiServerOutline,
     mdiSync,
@@ -46,6 +47,7 @@
   import NewVersionCheckSettings from './NewVersionCheckSettings.svelte';
   import NightlyTasksSettings from './NightlyTasksSettings.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
+  import PhotoSourcesSettings from './PhotoSourcesSettings.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import ThemeSettings from './ThemeSettings.svelte';
   import TrashSettings from './TrashSettings.svelte';
@@ -164,6 +166,13 @@
       subtitle: $t('admin.storage_template_settings_description'),
       key: 'storage-template',
       icon: mdiFolderOutline,
+    },
+    {
+      component: PhotoSourcesSettings,
+      title: $t('admin.photo_sources'),
+      subtitle: $t('admin.photo_sources_description'),
+      key: 'photo-sources',
+      icon: mdiPhoneOutline,
     },
     {
       component: ThemeSettings,

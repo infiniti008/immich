@@ -77,10 +77,14 @@ export class AssetMediaController {
     @Auth() auth: AuthDto,
     @UploadedFiles(new ParseFilePipe({ validators: [new FileNotEmptyValidator(['assetData'])] })) files: UploadFiles,
     @Body() dto: AssetMediaCreateDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AssetMediaResponseDto> {
     const { file, sidecarFile } = getFiles(files);
-    const responseDto = await this.service.uploadAsset(auth, dto, file, sidecarFile);
+    const responseDto = await this.service.uploadAsset(auth, dto, file, sidecarFile, {
+      sourceId: req.get('x-photo-source'),
+      proxyToken: req.get('x-photo-source-proxy-token'),
+    });
 
     if (responseDto.status === AssetMediaStatus.DUPLICATE) {
       res.status(HttpStatus.OK);

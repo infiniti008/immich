@@ -48,6 +48,8 @@ describe(AssetMediaController.name, () => {
       const mobileMetadata = { key: AssetMetadataKey.MobileApp, value: { iCloudId: '123' } };
       const { status } = await request(ctx.getHttpServer())
         .post('/assets')
+        .set('x-photo-source', 'tablet')
+        .set('x-photo-source-proxy-token', 'test-token')
         .attach('assetData', assetData, filename)
         .field({
           ...makeUploadDto(),
@@ -59,6 +61,7 @@ describe(AssetMediaController.name, () => {
         expect.objectContaining({ metadata: [mobileMetadata] }),
         expect.objectContaining({ originalName: 'example.png' }),
         undefined,
+        { sourceId: 'tablet', proxyToken: 'test-token' },
       );
 
       expect(status).toBe(200);
@@ -122,6 +125,7 @@ describe(AssetMediaController.name, () => {
         }),
         expect.objectContaining({ originalName: 'example.png' }),
         undefined,
+        { sourceId: undefined, proxyToken: undefined },
       );
     });
 

@@ -10,6 +10,7 @@ import {
   OAuthTokenEndpointAuthMethod,
   QueueName,
   ReleaseChannel,
+  SystemMetadataKey,
   ToneMapping,
   TranscodeHardwareAcceleration,
   TranscodePolicy,
@@ -270,6 +271,91 @@ describe(SystemConfigService.name, () => {
 
   it('should work', () => {
     expect(sut).toBeDefined();
+  });
+
+  describe('photo sources', () => {
+    beforeEach(() => {
+      mocks.config.getEnv.mockReturnValue(
+        mockEnvData({
+          photoSource: {
+            folders: { tablet: 'Планшет & фото', redmi: 'Redmi 14' },
+            addresses: { tablet: ['http://tablet.immich.test:2283'] },
+            addressTemplate: 'https://{source}.photos.immich.test',
+            proxyToken: 'a'.repeat(64),
+          },
+        }),
+      );
+      mocks.systemMetadata.get.mockResolvedValue({
+        redmi: { name: 'Телефон', folder: 'Телефон', previousFolders: ['Redmi 14'] },
+      });
+      mocks.asset.getPhotoSourceHistory.mockResolvedValue([
+        {
+          sourceId: 'tablet',
+          folder: 'Старый планшет',
+          lastUploadAt: new Date('2026-10-01T10:00:00Z'),
+          movableCount: 2,
+        },
+        {
+          sourceId: 'tablet',
+          folder: 'Планшет & фото',
+          lastUploadAt: new Date('2026-09-01T10:00:00Z'),
+          movableCount: 4,
+        },
+      ]);
+    });
+
+    it('shows configured devices, upload history and the current folder', async () => {
+      const { sources } = await sut.getPhotoSources();
+      expect(sources).toEqual([
+        {
+          id: 'tablet',
+          name: 'Планшет & фото',
+          folder: 'Планшет & фото',
+          addresses: ['http://tablet.immich.test:2283'],
+          lastUploadAt: '2026-10-01T10:00:00.000Z',
+          previousFolders: ['Старый планшет'],
+          foldersToMove: [{ folder: 'Старый планшет', count: 2 }],
+        },
+        {
+          id: 'redmi',
+          name: 'Телефон',
+          folder: 'Телефон',
+          addresses: [],
+          lastUploadAt: null,
+          previousFolders: ['Redmi 14'],
+          foldersToMove: [],
+        },
+      ]);
+    });
+
+    it('reserves the old folder when setting a new folder for future uploads', async () => {
+      const dto = { name: 'Мой планшет', folder: 'Новые фото' };
+      await expect(sut.updatePhotoSource('tablet', dto)).resolves.toEqual(dto);
+      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(
+        SystemMetadataKey.PhotoSources,
+        expect.objectContaining({ tablet: { ...dto, previousFolders: ['Планшет & фото'] } }),
+      );
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
+    });
+
+    it('registers a stable address and reserves the folder before any upload', async () => {
+      const dto = { name: 'Планшет 2', folder: 'Фото с планшета 2' };
+      const source = await sut.createPhotoSource(dto);
+      expect(source.id).toMatch(/^src-[a-f0-9]{16}$/);
+      expect(source.addresses).toEqual([`https://${source.id}.photos.immich.test`]);
+      expect(source.lastUploadAt).toBeNull();
+      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(
+        SystemMetadataKey.PhotoSources,
+        expect.objectContaining({ [source.id]: { ...dto, registered: true, previousFolders: [] } }),
+      );
+    });
+
+    it('does not allow another source to reuse a previous folder', async () => {
+      await expect(sut.updatePhotoSource('tablet', { name: 'Планшет', folder: 'REDMI 14' })).rejects.toThrow(
+        'Folder is reserved or belongs to another photo source',
+      );
+      expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
+    });
   });
 
   describe('getDefaults', () => {

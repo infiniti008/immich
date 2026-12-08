@@ -4,6 +4,7 @@ import { ConfigAdminController } from 'src/controllers/config-admin.controller.j
 import { ConfigPublicController } from 'src/controllers/config-public.controller.js';
 import { ConfigUserController } from 'src/controllers/config-user.controller.js';
 import { defaults, mapPublicConfig, mapUserConfig } from 'src/dtos/config.dto.js';
+import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { SystemConfigService } from 'src/services/system-config.service.js';
 import { errorDto } from 'test/medium/responses.js';
 import { ControllerContext, controllerSetup, mockBaseService } from 'test/utils.js';
@@ -29,7 +30,10 @@ describe('config controllers', () => {
   beforeAll(async () => {
     ctx = await controllerSetup(
       [ConfigAdminController, ConfigUserController, ConfigPublicController],
-      [{ provide: SystemConfigService, useValue: service }],
+      [
+        { provide: SystemConfigService, useValue: service },
+        { provide: StorageTemplateService, useValue: mockBaseService(StorageTemplateService) },
+      ],
     );
     return () => ctx.close();
   });

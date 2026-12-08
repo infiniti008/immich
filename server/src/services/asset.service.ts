@@ -29,6 +29,7 @@ import {
 import { AssetOcrResponseDto } from 'src/dtos/ocr.dto.js';
 import {
   AssetFileType,
+  AssetMetadataKey,
   AssetStatus,
   AssetType,
   AssetVisibility,
@@ -413,6 +414,10 @@ export class AssetService extends BaseService {
 
     const uniqueKeys = new Set<string>();
     for (const item of dto.items) {
+      if (item.key === AssetMetadataKey.PhotoSource) {
+        throw new BadRequestException('Photo source metadata is managed by the server');
+      }
+
       const key = `(${item.assetId}, ${item.key})`;
       if (uniqueKeys.has(key)) {
         throw new BadRequestException(`Duplicate items are not allowed: "${key}"`);
@@ -429,6 +434,10 @@ export class AssetService extends BaseService {
 
     const uniqueKeys = new Set<string>();
     for (const { key } of dto.items) {
+      if (key === AssetMetadataKey.PhotoSource) {
+        throw new BadRequestException('Photo source metadata is managed by the server');
+      }
+
       if (uniqueKeys.has(key)) {
         throw new BadRequestException(`Duplicate items are not allowed: "${key}"`);
       }
@@ -451,11 +460,19 @@ export class AssetService extends BaseService {
 
   async deleteMetadataByKey(auth: AuthDto, id: string, key: string): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
+    if (key === AssetMetadataKey.PhotoSource) {
+      throw new BadRequestException('Photo source metadata is managed by the server');
+    }
+
     return this.assetRepository.deleteMetadataByKey(id, key);
   }
 
   async deleteBulkMetadata(auth: AuthDto, dto: AssetMetadataBulkDeleteDto) {
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: dto.items.map((item) => item.assetId) });
+    if (dto.items.some(({ key }) => key === AssetMetadataKey.PhotoSource)) {
+      throw new BadRequestException('Photo source metadata is managed by the server');
+    }
+
     await this.assetRepository.deleteBulkMetadata(dto.items);
   }
 

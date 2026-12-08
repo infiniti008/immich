@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import handlebar from 'handlebars';
 import { DateTime } from 'luxon';
 import path from 'node:path';
@@ -6,8 +6,10 @@ import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import { ConfigTemplateStorageOptionDto } from 'src/dtos/config.dto.js';
+import { PhotoSourceMoveDto, PhotoSourceMovePreviewDto, PhotoSourceMoveResultDto } from 'src/dtos/photo-source.dto.js';
 import {
   AssetFileType,
+  AssetMetadataKey,
   AssetPathType,
   AssetType,
   DatabaseLock,
@@ -15,12 +17,18 @@ import {
   JobStatus,
   QueueName,
   StorageFolder,
+  SystemMetadataKey,
 } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobOf, StorageAsset } from 'src/types.js';
 import { getAssetFile } from 'src/utils/asset.util.js';
 import { getFilenameExtension, getLivePhotoMotionFilename } from 'src/utils/file.js';
+import { UNSOURCED_PHOTO_FOLDER, getPhotoSourceFolder, isPhotoSourceFolder } from 'src/utils/photo-source.js';
+
+const PHOTO_SOURCE_MOVE_BATCH_SIZE = 12;
+// Rendered in place of a folder name to find which path segment the template uses for the photo source
+const PHOTO_SOURCE_PROBE = 'immich-photo-source-probe';
 
 const storageTokens = {
   secondOptions: ['s', 'ss', 'SSS'],
@@ -71,6 +79,7 @@ interface RenderMetadata {
   make: string | null;
   model: string | null;
   lensModel: string | null;
+  storageSource: string;
 }
 
 @Injectable()
@@ -80,6 +89,7 @@ export class StorageTemplateService extends BaseService {
     raw: string;
     needsAlbum: boolean;
     needsAlbumMetadata: boolean;
+    needsStorageSource: boolean;
   } | null = null;
 
   private get template() {
@@ -124,6 +134,7 @@ export class StorageTemplateService extends BaseService {
         make: 'FUJIFILM',
         model: 'X-T50',
         lensModel: 'XF27mm F2.8 R WR',
+        storageSource: 'Camera backup',
       });
     } catch (error) {
       this.logger.warn(`Storage template validation failed: ${JSON.stringify(error)}`);
@@ -133,6 +144,130 @@ export class StorageTemplateService extends BaseService {
 
   getStorageTemplateOptions(): ConfigTemplateStorageOptionDto {
     return { ...storageTokens, presetOptions: storagePresets };
+  }
+
+  private async getPhotoSourceMoveTarget(sourceId: string) {
+    const { photoSource } = this.configRepository.getEnv();
+    const settings = (await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) ?? {};
+    const destination = photoSource && getPhotoSourceFolder(photoSource, settings, sourceId);
+    if (!destination) {
+      throw new NotFoundException('Photo source not found');
+    }
+
+    const { storageTemplate } = await this.getConfig({ withCache: false });
+    if (!storageTemplate.enabled || !storageTemplate.template.includes('storageSource')) {
+      throw new BadRequestException('The storage template is not using the photo source');
+    }
+
+    return { destination, libraryPrefix: StorageCore.getBaseFolder(StorageFolder.Library) + path.sep };
+  }
+
+  async getPhotoSourceMovePreview(sourceId: string): Promise<PhotoSourceMovePreviewDto> {
+    const { destination, libraryPrefix } = await this.getPhotoSourceMoveTarget(sourceId);
+    const before = new Date();
+    const folders = await this.assetRepository.getPhotoSourceMovePreview(sourceId, destination, libraryPrefix, before);
+    return { destination, before: before.toISOString(), folders };
+  }
+
+  async movePhotoSourceBatch(sourceId: string, dto: PhotoSourceMoveDto): Promise<PhotoSourceMoveResultDto> {
+    return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
+      const { destination, libraryPrefix } = await this.getPhotoSourceMoveTarget(sourceId);
+      const before = new Date(dto.before);
+      if (destination !== dto.destination || before.getTime() > Date.now()) {
+        throw new BadRequestException('The move preview is no longer valid. Preview the move again.');
+      }
+
+      const candidates = await this.assetRepository.getPhotoSourceMoveBatch(
+        sourceId,
+        destination,
+        libraryPrefix,
+        before,
+        dto.afterId,
+        PHOTO_SOURCE_MOVE_BATCH_SIZE + 1,
+      );
+      const batch = candidates.slice(0, PHOTO_SOURCE_MOVE_BATCH_SIZE);
+      let moved = 0;
+      let failed = 0;
+      for (const { id } of batch) {
+        try {
+          if (await this.relocatePhotoSourceAsset(id, sourceId, destination)) {
+            moved++;
+          }
+        } catch (error) {
+          this.logger.warn(`Could not relocate photo source asset ${id}: ${error}`);
+          failed++;
+        }
+      }
+
+      return { moved, failed, nextId: candidates.length > batch.length ? batch.at(-1)!.id : null };
+    });
+  }
+
+  private async relocatePhotoSourceAsset(id: string, sourceId: string, folder: string) {
+    return this.databaseRepository.withLock(DatabaseLock.StorageTemplateMigration, async () => {
+      const asset = await this.assetJobRepository.getForStorageTemplateJob(id);
+      const source = await this.assetRepository.getMetadataByKey(id, AssetMetadataKey.PhotoSource);
+      if (!asset || asset.isExternal || source?.value.sourceId !== sourceId || source.value.folder === folder) {
+        return false;
+      }
+
+      const user = await this.userRepository.get(asset.ownerId, {});
+      const storageLabel = user?.storageLabel ?? null;
+      const filename = asset.originalFileName || asset.id;
+      const motion = asset.livePhotoVideoId
+        ? await this.assetJobRepository.getForStorageTemplateJob(asset.livePhotoVideoId, { includeHidden: true })
+        : undefined;
+      if (asset.livePhotoVideoId && (!motion || motion.isExternal)) {
+        throw new Error('The Live Photo companion is missing or is an external asset');
+      }
+
+      if (!asset.fileSizeInByte) {
+        throw new Error('No recorded file size');
+      }
+
+      // The tag of the still decides where both parts belong, so it is written only after both have moved.
+      // The companion goes first: if it fails, the still stays put and the move can be retried.
+      if (motion && !StorageCore.isAndroidMotionPath(motion.originalPath)) {
+        const motionFilename = getLivePhotoMotionFilename(filename, motion.originalPath);
+        await this.relocateStorageFiles(motion, { storageLabel, filename: motionFilename }, asset, folder);
+        await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder);
+        const motionSource = await this.assetRepository.getMetadataByKey(motion.id, AssetMetadataKey.PhotoSource);
+        if (motionSource?.value.sourceId === sourceId) {
+          await this.assetRepository.upsertMetadata(motion.id, [
+            { key: AssetMetadataKey.PhotoSource, value: { ...motionSource.value, folder } },
+          ]);
+        }
+      } else {
+        await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder);
+      }
+
+      await this.assetRepository.upsertMetadata(id, [
+        { key: AssetMetadataKey.PhotoSource, value: { ...source.value, folder } },
+      ]);
+      return true;
+    });
+  }
+
+  private async relocateStorageFiles(
+    asset: StorageAsset,
+    metadata: MoveAssetMetadata,
+    still: StorageAsset,
+    folder: string,
+  ) {
+    if (!asset.fileSizeInByte) {
+      throw new Error('No recorded file size');
+    }
+
+    const destination = await this.renderTemplatePath(asset, metadata, still, folder);
+    const probe = await this.renderTemplatePath(asset, metadata, still, PHOTO_SOURCE_PROBE);
+    const ownerRoot = StorageCore.getLibraryFolder({ id: asset.ownerId, storageLabel: metadata.storageLabel });
+    const segments = (target: string) => path.relative(ownerRoot, target).split(path.sep);
+    const index = probe ? segments(probe).slice(0, -1).indexOf(PHOTO_SOURCE_PROBE) : -1;
+    if (!destination || index === -1 || segments(destination)[index] !== folder) {
+      throw new Error('The storage template did not select the requested folder');
+    }
+
+    await this.moveStorageFiles(asset, destination, asset.fileSizeInByte, true);
   }
 
   @OnEvent({ name: 'AssetMetadataExtracted' })
@@ -224,17 +359,35 @@ export class StorageTemplateService extends BaseService {
     await this.moveRepository.cleanMoveHistorySingle(assetId);
   }
 
-  async moveAsset(asset: StorageAsset, metadata: MoveAssetMetadata, stillPhoto?: StorageAsset) {
-    if (asset.isExternal || StorageCore.isAndroidMotionPath(asset.originalPath)) {
+  async moveAsset(candidate: StorageAsset, metadata: MoveAssetMetadata, assetForMetadata: StorageAsset = candidate) {
+    if (candidate.isExternal || StorageCore.isAndroidMotionPath(candidate.originalPath)) {
       // External assets are not affected by storage template
       // TODO: shouldn't this only apply to external assets?
       return;
     }
 
     return this.databaseRepository.withLock(DatabaseLock.StorageTemplateMigration, async () => {
-      const { id, originalPath, checksum, fileSizeInByte } = asset;
+      // The row may be stale by now: re-read it, as the files could have been moved while waiting for the lock
+      const current = await this.assetJobRepository.getForStorageTemplateJob(candidate.id, { includeHidden: true });
+      const asset = current ?? candidate;
+      const { id, originalPath, fileSizeInByte } = asset;
       const oldPath = originalPath;
-      const newPath = await this.getTemplatePath(asset, metadata, stillPhoto);
+      let storageSource = UNSOURCED_PHOTO_FOLDER;
+      if (this.template.needsStorageSource) {
+        const source = await this.assetRepository.getMetadataByKey(assetForMetadata.id, AssetMetadataKey.PhotoSource);
+        const folder = source?.value.folder;
+        if (isPhotoSourceFolder(folder)) {
+          storageSource = folder;
+        } else if (
+          this.configRepository.getEnv().photoSource &&
+          path.resolve(oldPath).startsWith(path.resolve(StorageCore.getBaseFolder(StorageFolder.Library)) + path.sep)
+        ) {
+          // Don't relocate already organized originals from before source routing was enabled.
+          return;
+        }
+      }
+
+      const newPath = await this.getTemplatePath(asset, metadata, assetForMetadata, storageSource);
 
       if (!fileSizeInByte) {
         this.logger.error(`Asset ${id} missing exif info, skipping storage template migration`);
@@ -242,162 +395,206 @@ export class StorageTemplateService extends BaseService {
       }
 
       try {
-        await this.storageCore.moveFile({
-          entityId: id,
-          pathType: AssetPathType.Original,
-          oldPath,
-          newPath,
-          assetInfo: { sizeInBytes: fileSizeInByte, checksum },
-        });
-
-        const sidecarPath = getAssetFile(asset.files, AssetFileType.Sidecar, { isEdited: false })?.path;
-        if (sidecarPath) {
-          await this.storageCore.moveFile({
-            entityId: id,
-            pathType: AssetFileType.Sidecar,
-            oldPath: sidecarPath,
-            newPath: `${newPath}.xmp`,
-          });
-        }
+        await this.moveStorageFiles(asset, newPath, fileSizeInByte);
       } catch (error: any) {
         this.logger.error(`Problem applying storage template`, error?.stack, { id, oldPath, newPath });
       }
     });
   }
 
+  private async moveStorageFiles(asset: StorageAsset, newPath: string, sizeInBytes: number, verify = false) {
+    const { id, originalPath, checksum } = asset;
+    const sidecarPath = getAssetFile(asset.files, AssetFileType.Sidecar, { isEdited: false })?.path;
+    const newSidecar = `${newPath}.xmp`;
+    if (
+      verify &&
+      sidecarPath &&
+      sidecarPath !== newSidecar &&
+      (await this.storageRepository.checkFileExists(newSidecar))
+    ) {
+      const pending = await this.moveRepository.getByEntity(id, AssetFileType.Sidecar);
+      if (pending?.newPath !== newSidecar) {
+        throw new Error('The destination sidecar already exists');
+      }
+    }
+
+    await this.storageCore.moveFile({
+      entityId: id,
+      pathType: AssetPathType.Original,
+      oldPath: originalPath,
+      newPath,
+      assetInfo: { sizeInBytes, checksum },
+    });
+
+    if (
+      verify &&
+      (!(await this.storageRepository.checkFileExists(newPath)) ||
+        (originalPath !== newPath && (await this.moveRepository.getByEntity(id, AssetPathType.Original))))
+    ) {
+      throw new Error('The original could not be moved');
+    }
+    if (!sidecarPath) {
+      return;
+    }
+
+    await this.storageCore.moveFile({
+      entityId: id,
+      pathType: AssetFileType.Sidecar,
+      oldPath: sidecarPath,
+      newPath: newSidecar,
+    });
+    if (
+      verify &&
+      (!(await this.storageRepository.checkFileExists(newSidecar)) ||
+        (sidecarPath !== newSidecar && (await this.moveRepository.getByEntity(id, AssetFileType.Sidecar))))
+    ) {
+      throw new Error('The sidecar could not be moved');
+    }
+  }
+
   private async getTemplatePath(
     asset: StorageAsset,
     metadata: MoveAssetMetadata,
-    stillPhoto: StorageAsset = asset,
+    assetForMetadata: StorageAsset,
+    storageSource: string,
   ): Promise<string> {
-    const { storageLabel, filename } = metadata;
-
     try {
-      const filenameWithoutExtension = path.basename(filename, getFilenameExtension(filename));
-
-      const source = asset.originalPath;
-      let extension = getFilenameExtension(source).split('.').pop() as string;
-      const sanitized = sanitize(path.basename(filenameWithoutExtension, `.${extension}`));
-      extension = extension?.toLowerCase();
-      const rootPath = StorageCore.getLibraryFolder({ id: asset.ownerId, storageLabel });
-
-      switch (extension) {
-        case 'jpeg':
-        case 'jpe': {
-          extension = 'jpg';
-          break;
-        }
-        case 'tif': {
-          extension = 'tiff';
-          break;
-        }
-        case '3gpp': {
-          extension = '3gp';
-          break;
-        }
-        case 'mpeg':
-        case 'mpe': {
-          extension = 'mpg';
-          break;
-        }
-        case 'm2ts':
-        case 'm2t': {
-          extension = 'mts';
-          break;
-        }
-      }
-
-      let albumName = null;
-      let albumStartDate = null;
-      let albumEndDate = null;
-      const assetForMetadata = stillPhoto;
-
-      if (this.template.needsAlbum) {
-        // For motion videos, use the still photo's album information since motion videos
-        // don't have album metadata attached directly
-        const albums = await this.albumRepository.getByAssetId(assetForMetadata.ownerId, assetForMetadata.id);
-        const album = albums?.[0];
-        if (album) {
-          albumName = album.albumName || null;
-
-          if (this.template.needsAlbumMetadata) {
-            const [metadata] = await this.albumRepository.getMetadataForIds([album.id]);
-            albumStartDate = metadata?.startDate || null;
-            albumEndDate = metadata?.endDate || null;
-          }
-        }
-      }
-
-      // For motion videos that are part of live photos, use the still photo's date
-      // to ensure both parts end up in the same folder
-      const storagePath = this.render(this.template.compiled, {
-        asset: assetForMetadata,
-        filename: sanitized,
-        extension,
-        albumName,
-        albumStartDate,
-        albumEndDate,
-        make: assetForMetadata.make,
-        model: assetForMetadata.model,
-        lensModel: assetForMetadata.lensModel,
-      });
-      const fullPath = path.normalize(path.join(rootPath, storagePath));
-      let destination = `${fullPath}.${extension}`;
-
-      const relativePath = path.relative(rootPath, fullPath);
-      if (
-        !relativePath ||
-        relativePath === '..' ||
-        relativePath.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativePath)
-      ) {
-        this.logger.warn(`Skipped attempt to access an invalid path: ${fullPath}. Path should be inside ${rootPath}`);
-        return source;
-      }
-
-      if (source === destination) {
-        return source;
-      }
-
-      /**
-      In case of migrating duplicate filename to a new path, we need to check if it is already migrated
-      Due to the mechanism of appending +1, +2, +3, etc to the filename
-
-      Example:
-      Source = upload/abc/def/FullSizeRender+7.heic
-      Expected Destination = upload/abc/def/FullSizeRender.heic
-
-      The file is already at the correct location, but since there are other FullSizeRender.heic files in the
-      destination, it was renamed to FullSizeRender+7.heic.
-
-      The lines below will be used to check if the differences between the source and destination is only the
-      +7 suffix, and if so, it will be considered as already migrated.
-      */
-      if (source.startsWith(fullPath) && source.endsWith(`.${extension}`)) {
-        const diff = source.replace(fullPath, '').replace(`.${extension}`, '');
-        const hasDuplicationAnnotation = /^\+\d+$/.test(diff);
-        if (hasDuplicationAnnotation) {
-          return source;
-        }
-      }
-
-      let duplicateCount = 0;
-
-      while (true) {
-        const isExists = await this.storageRepository.checkFileExists(destination);
-        if (!isExists) {
-          break;
-        }
-
-        duplicateCount++;
-        destination = `${fullPath}+${duplicateCount}.${extension}`;
-      }
-
-      return destination;
+      const destination = await this.renderTemplatePath(asset, metadata, assetForMetadata, storageSource);
+      return destination ?? asset.originalPath;
     } catch (error: any) {
-      this.logger.error(`Unable to get template path for ${filename}: ${error}`);
+      this.logger.error(`Unable to get template path for ${metadata.filename}: ${error}`);
       return asset.originalPath;
     }
+  }
+
+  // Returns undefined if the template points outside of the library folder, throws if it cannot be rendered
+  private async renderTemplatePath(
+    asset: StorageAsset,
+    metadata: MoveAssetMetadata,
+    assetForMetadata: StorageAsset,
+    storageSource: string,
+  ): Promise<string | undefined> {
+    const { storageLabel, filename } = metadata;
+    const filenameWithoutExtension = path.basename(filename, getFilenameExtension(filename));
+
+    const source = asset.originalPath;
+    let extension = getFilenameExtension(source).split('.').pop() as string;
+    const sanitized = sanitize(path.basename(filenameWithoutExtension, `.${extension}`));
+    extension = extension?.toLowerCase();
+    const rootPath = StorageCore.getLibraryFolder({ id: asset.ownerId, storageLabel });
+
+    switch (extension) {
+      case 'jpeg':
+      case 'jpe': {
+        extension = 'jpg';
+        break;
+      }
+      case 'tif': {
+        extension = 'tiff';
+        break;
+      }
+      case '3gpp': {
+        extension = '3gp';
+        break;
+      }
+      case 'mpeg':
+      case 'mpe': {
+        extension = 'mpg';
+        break;
+      }
+      case 'm2ts':
+      case 'm2t': {
+        extension = 'mts';
+        break;
+      }
+    }
+
+    let albumName = null;
+    let albumStartDate = null;
+    let albumEndDate = null;
+    if (this.template.needsAlbum) {
+      // For motion videos, use the still photo's album information since motion videos
+      // don't have album metadata attached directly
+      const albums = await this.albumRepository.getByAssetId(assetForMetadata.ownerId, assetForMetadata.id);
+      const album = albums?.[0];
+      if (album) {
+        albumName = album.albumName || null;
+
+        if (this.template.needsAlbumMetadata) {
+          const [metadata] = await this.albumRepository.getMetadataForIds([album.id]);
+          albumStartDate = metadata?.startDate || null;
+          albumEndDate = metadata?.endDate || null;
+        }
+      }
+    }
+
+    // For motion videos that are part of live photos, use the still photo's date
+    // to ensure both parts end up in the same folder
+    const storagePath = this.render(this.template.compiled, {
+      asset: assetForMetadata,
+      filename: sanitized,
+      extension,
+      albumName,
+      albumStartDate,
+      albumEndDate,
+      make: assetForMetadata.make,
+      model: assetForMetadata.model,
+      lensModel: assetForMetadata.lensModel,
+      storageSource,
+    });
+    const fullPath = path.normalize(path.join(rootPath, storagePath));
+    let destination = `${fullPath}.${extension}`;
+
+    const relativePath = path.relative(rootPath, fullPath);
+    if (
+      !relativePath ||
+      relativePath === '..' ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
+      this.logger.warn(`Skipped attempt to access an invalid path: ${fullPath}. Path should be inside ${rootPath}`);
+      return;
+    }
+
+    if (source === destination) {
+      return source;
+    }
+
+    /**
+    In case of migrating duplicate filename to a new path, we need to check if it is already migrated
+    Due to the mechanism of appending +1, +2, +3, etc to the filename
+
+    Example:
+    Source = upload/abc/def/FullSizeRender+7.heic
+    Expected Destination = upload/abc/def/FullSizeRender.heic
+
+    The file is already at the correct location, but since there are other FullSizeRender.heic files in the
+    destination, it was renamed to FullSizeRender+7.heic.
+
+    The lines below will be used to check if the differences between the source and destination is only the
+    +7 suffix, and if so, it will be considered as already migrated.
+    */
+    if (source.startsWith(fullPath) && source.endsWith(`.${extension}`)) {
+      const diff = source.replace(fullPath, '').replace(`.${extension}`, '');
+      const hasDuplicationAnnotation = /^\+\d+$/.test(diff);
+      if (hasDuplicationAnnotation) {
+        return source;
+      }
+    }
+
+    let duplicateCount = 0;
+
+    while (true) {
+      const isExists = await this.storageRepository.checkFileExists(destination);
+      if (!isExists) {
+        break;
+      }
+
+      duplicateCount++;
+      destination = `${fullPath}+${duplicateCount}.${extension}`;
+    }
+
+    return destination;
   }
 
   private compile(template: string) {
@@ -406,12 +603,13 @@ export class StorageTemplateService extends BaseService {
       compiled: handlebar.compile(template, { knownHelpers: undefined, strict: true }),
       needsAlbum: template.includes('album'),
       needsAlbumMetadata: template.includes('album-startDate') || template.includes('album-endDate'),
+      needsStorageSource: template.includes('storageSource'),
     };
   }
 
   private render(template: HandlebarsTemplateDelegate<any>, options: RenderMetadata) {
     const { filename, extension, asset, albumName, albumStartDate, albumEndDate, make, model, lensModel } = options;
-    const substitutions: Record<string, string> = {
+    const substitutions: Record<string, string | handlebar.SafeString> = {
       filename,
       ext: extension,
       filetype: asset.type === AssetType.Image ? 'IMG' : 'VID',
@@ -423,6 +621,8 @@ export class StorageTemplateService extends BaseService {
       make: sanitize(make ?? ''),
       model: sanitize(model ?? ''),
       lensModel: sanitize(lensModel ?? ''),
+      // A validated folder name, which must not be HTML escaped with either {{ }} or {{{ }}}
+      storageSource: new handlebar.SafeString(options.storageSource),
     };
 
     const dt = DateTime.fromJSDate(asset.fileCreatedAt);

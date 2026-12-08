@@ -20,12 +20,14 @@ import { AssetDownloadOriginalDto } from 'src/dtos/asset.dto.js';
 import { AuthDto, isEditedOnly, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import {
   AssetFileType,
+  AssetMetadataKey,
   AssetVisibility,
   CacheControl,
   ChecksumAlgorithm,
   JobName,
   Permission,
   StorageFolder,
+  SystemMetadataKey,
 } from 'src/enum.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -35,6 +37,12 @@ import { asUploadRequest, onBeforeLink } from 'src/utils/asset.util.js';
 import { isAssetChecksumConstraint } from 'src/utils/database.js';
 import { ImmichFileResponse, getFileNameWithoutExtension, getFilenameExtension } from 'src/utils/file.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
+import {
+  UNSOURCED_PHOTO_FOLDER,
+  getPhotoSourceFolder,
+  getTrustedPhotoSourceId,
+  type PhotoSourceHeaders,
+} from 'src/utils/photo-source.js';
 import { fromChecksum } from 'src/utils/request.js';
 
 export interface AssetMediaRedirectResponse {
@@ -129,6 +137,7 @@ export class AssetMediaService extends BaseService {
     dto: AssetMediaCreateDto,
     file: UploadFile,
     sidecarFile?: UploadFile,
+    sourceHeaders?: PhotoSourceHeaders,
   ): Promise<AssetMediaResponseDto> {
     let asset: Asset | undefined;
     try {
@@ -140,6 +149,22 @@ export class AssetMediaService extends BaseService {
       });
 
       this.requireQuota(auth, file.size);
+
+      const metadata = [...(dto.metadata ?? [])];
+      if (metadata.some(({ key }) => key === AssetMetadataKey.PhotoSource)) {
+        throw new BadRequestException('Photo source metadata is managed by the server');
+      }
+
+      const { photoSource } = this.configRepository.getEnv();
+      const sourceId = photoSource ? getTrustedPhotoSourceId(photoSource, sourceHeaders) : undefined;
+      const sourceFolder =
+        photoSource && sourceId
+          ? getPhotoSourceFolder(
+              photoSource,
+              (await this.systemMetadataRepository.get(SystemMetadataKey.PhotoSources)) ?? {},
+              sourceId,
+            )
+          : undefined;
 
       if (dto.livePhotoVideoId) {
         if (auth.sharedLink) {
@@ -181,8 +206,18 @@ export class AssetMediaService extends BaseService {
         originalFileName: dto.filename || file.originalName,
       });
 
-      if (dto.metadata?.length) {
-        await this.assetRepository.upsertMetadata(asset.id, dto.metadata);
+      if (photoSource) {
+        if (!sourceFolder) {
+          this.logger.warn(`Asset ${asset.id} uploaded without a registered photo source`);
+        }
+        metadata.push({
+          key: AssetMetadataKey.PhotoSource,
+          value: { sourceId: sourceFolder ? sourceId : null, folder: sourceFolder ?? UNSOURCED_PHOTO_FOLDER },
+        });
+      }
+
+      if (metadata.length > 0) {
+        await this.assetRepository.upsertMetadata(asset.id, metadata);
       }
 
       if (sidecarFile) {

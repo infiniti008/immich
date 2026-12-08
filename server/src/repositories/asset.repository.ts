@@ -19,6 +19,7 @@ import { Chunked, ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.j
 import { isMetadataHidden, type AuthDto } from 'src/dtos/auth.dto.js';
 import {
   AssetFileType,
+  AssetMetadataKey,
   AssetOrder,
   AssetOrderBy,
   AssetStatus,
@@ -423,6 +424,71 @@ export class AssetRepository {
       .where('assetId', '=', assetId)
       .where('key', '=', key)
       .executeTakeFirst();
+  }
+
+  getPhotoSourceHistory(libraryPrefix = '') {
+    const sourceId = sql<string>`asset_metadata.value->>'sourceId'`;
+    const folder = sql<string>`asset_metadata.value->>'folder'`;
+    return this.db
+      .selectFrom('asset_metadata')
+      .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
+      .select((eb) => [
+        sourceId.as('sourceId'),
+        folder.as('folder'),
+        eb.fn.max<Date>('asset.createdAt').as('lastUploadAt'),
+        eb.fn.countAll<number>().filterWhere(this.photoSourceMoveEligibility(libraryPrefix)).as('movableCount'),
+      ])
+      .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
+      .where('asset.visibility', '!=', AssetVisibility.Hidden)
+      .where(sourceId, 'is not', null)
+      .where(folder, 'is not', null)
+      .groupBy([sourceId, folder])
+      .orderBy('lastUploadAt', 'desc')
+      .execute();
+  }
+
+  private photoSourceMoveEligibility(libraryPrefix: string) {
+    return sql<boolean>`asset."deletedAt" IS NULL AND NOT asset."isExternal"
+      AND asset.visibility <> ${AssetVisibility.Hidden}
+      AND starts_with(asset."originalPath", ${libraryPrefix})`;
+  }
+
+  private photoSourceMoveQuery(sourceId: string, destination: string, libraryPrefix: string, before: Date) {
+    return this.db
+      .selectFrom('asset_metadata')
+      .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
+      .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
+      .where(sql<string>`asset_metadata.value->>'sourceId'`, '=', sourceId)
+      .where(sql<string>`asset_metadata.value->>'folder'`, '!=', destination)
+      .where('asset.createdAt', '<=', before)
+      .where(this.photoSourceMoveEligibility(libraryPrefix));
+  }
+
+  async getPhotoSourceMovePreview(sourceId: string, destination: string, libraryPrefix: string, before: Date) {
+    const folder = sql<string>`asset_metadata.value->>'folder'`;
+    const counts = await this.photoSourceMoveQuery(sourceId, destination, libraryPrefix, before)
+      .select((eb) => [folder.as('folder'), eb.fn.countAll<number>().as('count')])
+      .groupBy(folder)
+      .orderBy('folder')
+      .execute();
+
+    return counts.map(({ folder, count }) => ({ folder, count: Number(count) }));
+  }
+
+  getPhotoSourceMoveBatch(
+    sourceId: string,
+    destination: string,
+    libraryPrefix: string,
+    before: Date,
+    afterId: string | undefined,
+    limit: number,
+  ) {
+    return this.photoSourceMoveQuery(sourceId, destination, libraryPrefix, before)
+      .select('asset.id')
+      .$if(Boolean(afterId), (qb) => qb.where('asset.id', '>', afterId!))
+      .orderBy('asset.id')
+      .limit(limit)
+      .execute();
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.STRING] })
