@@ -441,6 +441,33 @@ export type AdminConfigDto = {
     trash: AdminConfigTrashDto;
     user: AdminConfigUserDto;
 };
+export type PhotoFoldersDto = {
+    folders: {
+        count: number;
+        folder: string;
+    }[];
+};
+export type PhotoFolderMovePreviewDto = {
+    before: string;
+    folders: {
+        count: number;
+        folder: string;
+        target: string;
+    }[];
+    "from": string;
+    to: string;
+};
+export type PhotoFolderMoveDto = {
+    afterId?: string;
+    before: string;
+    "from": string;
+    to: string;
+};
+export type PhotoSourceMoveResultDto = {
+    failed: number;
+    moved: number;
+    nextId: string | null;
+};
 export type PhotoSourceDto = {
     addresses: string[];
     folder: string;
@@ -474,11 +501,6 @@ export type PhotoSourceMoveDto = {
     afterId?: string;
     before: string;
     destination: string;
-};
-export type PhotoSourceMoveResultDto = {
-    failed: number;
-    moved: number;
-    nextId: string | null;
 };
 export type DatabaseBackupDeleteDto = {
     /** Backup filenames to delete */
@@ -4100,6 +4122,49 @@ export function getAdminConfigDefaults(opts?: Oazapfts.RequestOpts) {
     }>("/admin/config/defaults", {
         ...opts
     }));
+}
+/**
+ * List photo folders
+ */
+export function getPhotoFolders(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoFoldersDto;
+    }>("/admin/config/photo-folders", {
+        ...opts
+    }));
+}
+/**
+ * Preview a photo folder move
+ */
+export function getPhotoFolderMovePreview({ $from, to }: {
+    $from: string;
+    to: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoFolderMovePreviewDto;
+    }>(`/admin/config/photo-folders/move${QS.query(QS.explode({
+        "from": $from,
+        to
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Move a group of files between photo folders
+ */
+export function movePhotoFolderBatch({ photoFolderMoveDto }: {
+    photoFolderMoveDto: PhotoFolderMoveDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourceMoveResultDto;
+    }>("/admin/config/photo-folders/move", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: photoFolderMoveDto
+    })));
 }
 /**
  * List photo sources

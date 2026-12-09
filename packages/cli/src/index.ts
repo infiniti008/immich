@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { upload } from 'src/commands/asset.js';
 import { login, logout } from 'src/commands/auth.js';
+import { listFolders, moveFolder } from 'src/commands/folder.js';
 import { serverInfo } from 'src/commands/server-info.js';
 import { version } from '../package.json';
 
@@ -112,5 +113,18 @@ program
     }
     return upload(paths, program.opts(), options);
   });
+
+program
+  .command('folders')
+  .description('List the folders files are stored in on the server (needs an admin API key)')
+  .action(() => listFolders(program.opts()));
+
+program
+  .command('move')
+  .description('Move files between server folders, with their subfolders (needs an admin API key)')
+  .argument('<from>', 'Server folder to move, for example "Илья"')
+  .argument('<to>', 'New location for it, for example "Слава - Старые Фото/Илья"')
+  .addOption(new Option('-n, --dry-run', 'Only show what would be moved').default(false))
+  .action((from, to, options) => moveFolder(from, to, program.opts(), options));
 
 program.parse(process.argv);

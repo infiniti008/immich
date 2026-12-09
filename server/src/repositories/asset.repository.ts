@@ -491,6 +491,60 @@ export class AssetRepository {
       .execute();
   }
 
+  async getPhotoFolders(libraryPrefix: string) {
+    const folder = sql<string>`asset_metadata.value->>'folder'`;
+    const counts = await this.db
+      .selectFrom('asset_metadata')
+      .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
+      .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
+      .where(folder, 'is not', null)
+      .where(this.photoSourceMoveEligibility(libraryPrefix))
+      .select((eb) => [folder.as('folder'), eb.fn.countAll<number>().as('count')])
+      .groupBy(folder)
+      .orderBy('folder')
+      .execute();
+
+    return counts.map(({ folder, count }) => ({ folder, count: Number(count) }));
+  }
+
+  // Assets tagged with the folder itself or with a folder inside it
+  private photoFolderMoveQuery(from: string, libraryPrefix: string, before: Date) {
+    const folder = sql<string>`asset_metadata.value->>'folder'`;
+    return this.db
+      .selectFrom('asset_metadata')
+      .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
+      .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
+      .where(sql<boolean>`(${folder} = ${from} OR starts_with(${folder}, ${from + '/'}))`)
+      .where('asset.createdAt', '<=', before)
+      .where(this.photoSourceMoveEligibility(libraryPrefix));
+  }
+
+  async getPhotoFolderMovePreview(from: string, libraryPrefix: string, before: Date) {
+    const folder = sql<string>`asset_metadata.value->>'folder'`;
+    const counts = await this.photoFolderMoveQuery(from, libraryPrefix, before)
+      .select((eb) => [folder.as('folder'), eb.fn.countAll<number>().as('count')])
+      .groupBy(folder)
+      .orderBy('folder')
+      .execute();
+
+    return counts.map(({ folder, count }) => ({ folder, count: Number(count) }));
+  }
+
+  getPhotoFolderMoveBatch(
+    from: string,
+    libraryPrefix: string,
+    before: Date,
+    afterId: string | undefined,
+    limit: number,
+  ) {
+    return this.photoFolderMoveQuery(from, libraryPrefix, before)
+      .select('asset.id')
+      .$if(Boolean(afterId), (qb) => qb.where('asset.id', '>', afterId!))
+      .orderBy('asset.id')
+      .limit(limit)
+      .execute();
+  }
+
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.STRING] })
   async deleteMetadataByKey(id: string, key: string) {
     await this.db.deleteFrom('asset_metadata').where('assetId', '=', id).where('key', '=', key).execute();

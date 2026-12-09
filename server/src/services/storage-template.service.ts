@@ -6,7 +6,15 @@ import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import { ConfigTemplateStorageOptionDto } from 'src/dtos/config.dto.js';
-import { PhotoSourceMoveDto, PhotoSourceMovePreviewDto, PhotoSourceMoveResultDto } from 'src/dtos/photo-source.dto.js';
+import {
+  PhotoFolderMoveDto,
+  PhotoFolderMovePreviewDto,
+  PhotoFolderMoveQueryDto,
+  PhotoFoldersDto,
+  PhotoSourceMoveDto,
+  PhotoSourceMovePreviewDto,
+  PhotoSourceMoveResultDto,
+} from 'src/dtos/photo-source.dto.js';
 import {
   AssetFileType,
   AssetMetadataKey,
@@ -29,6 +37,8 @@ import { UNSOURCED_PHOTO_FOLDER, getPhotoSourceFolder, isPhotoSourcePath } from 
 const PHOTO_SOURCE_MOVE_BATCH_SIZE = 12;
 // Rendered in place of a folder name to find which path segment the template uses for the photo source
 const PHOTO_SOURCE_PROBE = 'immich-photo-source-probe';
+
+type PhotoSourceTag = { sourceId?: string | null; folder: string };
 
 const storageTokens = {
   secondOptions: ['s', 'ss', 'SSS'],
@@ -154,12 +164,94 @@ export class StorageTemplateService extends BaseService {
       throw new NotFoundException('Photo source not found');
     }
 
+    return { destination, libraryPrefix: await this.getPhotoSourceLibraryPrefix() };
+  }
+
+  private async getPhotoSourceLibraryPrefix() {
     const { storageTemplate } = await this.getConfig({ withCache: false });
     if (!storageTemplate.enabled || !storageTemplate.template.includes('storageSource')) {
       throw new BadRequestException('The storage template is not using the photo source');
     }
 
-    return { destination, libraryPrefix: StorageCore.getBaseFolder(StorageFolder.Library) + path.sep };
+    return StorageCore.getBaseFolder(StorageFolder.Library) + path.sep;
+  }
+
+  async getPhotoFolders(): Promise<PhotoFoldersDto> {
+    const libraryPrefix = StorageCore.getBaseFolder(StorageFolder.Library) + path.sep;
+    return { folders: await this.assetRepository.getPhotoFolders(libraryPrefix) };
+  }
+
+  private async getPhotoFolderMoveTarget({ from, to }: { from: string; to: string }) {
+    const target = { from: from.normalize('NFC'), to: to.normalize('NFC') };
+    if (!this.configRepository.getEnv().photoSource) {
+      throw new BadRequestException('Photo source routing is not configured');
+    }
+
+    if (target.from === target.to || target.to.startsWith(`${target.from}/`)) {
+      throw new BadRequestException('The destination must differ from the folder and lie outside of it');
+    }
+
+    return { ...target, libraryPrefix: await this.getPhotoSourceLibraryPrefix() };
+  }
+
+  async getPhotoFolderMovePreview(query: PhotoFolderMoveQueryDto): Promise<PhotoFolderMovePreviewDto> {
+    const { from, to, libraryPrefix } = await this.getPhotoFolderMoveTarget(query);
+    const before = new Date();
+    const folders = await this.assetRepository.getPhotoFolderMovePreview(from, libraryPrefix, before);
+    const targets = folders.map(({ folder, count }) => ({ folder, target: to + folder.slice(from.length), count }));
+    const invalid = targets.find(({ target }) => !isPhotoSourcePath(target));
+    if (invalid) {
+      throw new BadRequestException(`"${invalid.target}" is too deep or too long to be a photo folder`);
+    }
+
+    return { from, to, before: before.toISOString(), folders: targets };
+  }
+
+  async movePhotoFolderBatch(dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
+    return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
+      const { from, to, libraryPrefix } = await this.getPhotoFolderMoveTarget(dto);
+      const before = new Date(dto.before);
+      if (before.getTime() > Date.now()) {
+        throw new BadRequestException('The move preview is no longer valid. Preview the move again.');
+      }
+
+      const candidates = await this.assetRepository.getPhotoFolderMoveBatch(
+        from,
+        libraryPrefix,
+        before,
+        dto.afterId,
+        PHOTO_SOURCE_MOVE_BATCH_SIZE + 1,
+      );
+      const batch = candidates.slice(0, PHOTO_SOURCE_MOVE_BATCH_SIZE);
+      let moved = 0;
+      let failed = 0;
+      for (const { id } of batch) {
+        try {
+          const inside = (folder: string) => folder === from || folder.startsWith(`${from}/`);
+          if (
+            await this.relocatePhotoSourceAsset(id, ({ folder }) => {
+              if (!inside(folder)) {
+                return;
+              }
+
+              const target = to + folder.slice(from.length);
+              if (!isPhotoSourcePath(target)) {
+                throw new BadRequestException(`"${target}" is too deep or too long to be a photo folder`);
+              }
+
+              return target;
+            })
+          ) {
+            moved++;
+          }
+        } catch (error) {
+          this.logger.warn(`Could not relocate photo folder asset ${id}: ${error}`);
+          failed++;
+        }
+      }
+
+      return { moved, failed, nextId: candidates.length > batch.length ? batch.at(-1)!.id : null };
+    });
   }
 
   async getPhotoSourceMovePreview(sourceId: string): Promise<PhotoSourceMovePreviewDto> {
@@ -190,7 +282,11 @@ export class StorageTemplateService extends BaseService {
       let failed = 0;
       for (const { id } of batch) {
         try {
-          if (await this.relocatePhotoSourceAsset(id, sourceId, destination)) {
+          if (
+            await this.relocatePhotoSourceAsset(id, (tag) =>
+              tag.sourceId === sourceId && tag.folder !== destination ? destination : undefined,
+            )
+          ) {
             moved++;
           }
         } catch (error) {
@@ -203,11 +299,14 @@ export class StorageTemplateService extends BaseService {
     });
   }
 
-  private async relocatePhotoSourceAsset(id: string, sourceId: string, folder: string) {
+  // The resolver names the folder an asset must move to, given its current tag, or nothing to leave it in place
+  private async relocatePhotoSourceAsset(id: string, resolveFolder: (tag: PhotoSourceTag) => string | undefined) {
     return this.databaseRepository.withLock(DatabaseLock.StorageTemplateMigration, async () => {
       const asset = await this.assetJobRepository.getForStorageTemplateJob(id);
       const source = await this.assetRepository.getMetadataByKey(id, AssetMetadataKey.PhotoSource);
-      if (!asset || asset.isExternal || source?.value.sourceId !== sourceId || source.value.folder === folder) {
+      const folder =
+        source && typeof source.value.folder === 'string' ? resolveFolder(source.value as PhotoSourceTag) : undefined;
+      if (!asset || !source || asset.isExternal || !folder) {
         return false;
       }
 
@@ -237,7 +336,7 @@ export class StorageTemplateService extends BaseService {
       await this.relocateStorageFiles(asset, { storageLabel, filename }, asset, folder, async () => {
         if (companion) {
           const motionSource = await this.assetRepository.getMetadataByKey(companion.id, AssetMetadataKey.PhotoSource);
-          if (motionSource?.value.sourceId === sourceId) {
+          if (motionSource) {
             await this.assetRepository.upsertMetadata(companion.id, [
               { key: AssetMetadataKey.PhotoSource, value: { ...motionSource.value, folder } },
             ]);
@@ -268,7 +367,13 @@ export class StorageTemplateService extends BaseService {
     const ownerRoot = StorageCore.getLibraryFolder({ id: asset.ownerId, storageLabel: metadata.storageLabel });
     const segments = (target: string) => path.relative(ownerRoot, target).split(path.sep);
     const index = probe ? segments(probe).slice(0, -1).indexOf(PHOTO_SOURCE_PROBE) : -1;
-    if (!destination || index === -1 || segments(destination)[index] !== folder) {
+    if (
+      !destination ||
+      index === -1 ||
+      segments(destination)
+        .slice(index, index + folder.split('/').length)
+        .join('/') !== folder
+    ) {
       throw new Error('The storage template did not select the requested folder');
     }
 

@@ -139,6 +139,163 @@ describe(StorageTemplateService.name, () => {
     });
   });
 
+  describe('movePhotoFolderBatch', () => {
+    const user = UserFactory.create();
+    const still = AssetFactory.from({ originalPath: `/data/library/${user.id}/Илья/2019/photo.jpg` })
+      .owner(user)
+      .exif()
+      .build();
+    const dto = { from: 'Илья', to: 'Слава - Старые Фото/Илья', before: new Date(0).toISOString() };
+
+    const setup = (folder: string) => {
+      const config = structuredClone(defaults);
+      config.storageTemplate.template = '{{storageSource}}/{{filename}}';
+      sut.onConfigInit({ newConfig: config });
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, direct: true } }));
+      mocks.systemMetadata.get.mockImplementation((key) =>
+        Promise.resolve(
+          key === SystemMetadataKey.SystemConfig
+            ? { storageTemplate: { enabled: true, template: '{{storageSource}}/{{filename}}' } }
+            : null,
+        ),
+      );
+      mocks.user.get.mockResolvedValue(user);
+      mocks.asset.getPhotoFolderMoveBatch.mockResolvedValue([{ id: still.id }]);
+      mocks.asset.getMetadataByKey.mockResolvedValue({
+        key: AssetMetadataKey.PhotoSource,
+        value: { sourceId: null, folder },
+        updatedAt: new Date(),
+      });
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(getForStorageTemplate(still));
+      const arrived = new Set<string>();
+      mocks.storage.rename.mockImplementation((_, to) => {
+        arrived.add(to);
+        return Promise.resolve();
+      });
+      mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(arrived.has(path)));
+      mocks.move.create.mockImplementation((move) => Promise.resolve({ id: 'move', ...move } as never));
+    };
+
+    it('should move a nested file to the same subfolder under the new folder', async () => {
+      setup('Илья/2019');
+
+      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 1, failed: 0, nextId: null });
+      expect(mocks.storage.rename).toHaveBeenCalledWith(
+        still.originalPath,
+        `/data/library/${user.id}/Слава - Старые Фото/Илья/2019/${still.originalFileName}`,
+      );
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(still.id, [
+        { key: AssetMetadataKey.PhotoSource, value: { sourceId: null, folder: 'Слава - Старые Фото/Илья/2019' } },
+      ]);
+    });
+
+    it('should leave a file alone when only its folder name starts like the moved one', async () => {
+      setup('Илья 2');
+
+      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 0, failed: 0 });
+      expect(mocks.storage.rename).not.toHaveBeenCalled();
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
+    });
+
+    it('should reject a destination inside the folder being moved', async () => {
+      setup('Илья');
+
+      await expect(sut.movePhotoFolderBatch({ ...dto, to: 'Илья/Копия' })).rejects.toThrow('outside of it');
+      await expect(sut.movePhotoFolderBatch({ ...dto, to: 'Илья' })).rejects.toThrow('outside of it');
+      expect(mocks.asset.getPhotoFolderMoveBatch).not.toHaveBeenCalled();
+    });
+
+    it('should reject a move when the storage template does not use the photo folder', async () => {
+      setup('Илья');
+      mocks.systemMetadata.get.mockResolvedValue({
+        storageTemplate: { enabled: true, template: '{{y}}/{{filename}}' },
+      });
+
+      await expect(sut.movePhotoFolderBatch(dto)).rejects.toThrow('not using the photo source');
+    });
+
+    it('should reject a move whose target folder would be too deep', async () => {
+      setup('Илья');
+      const deep = Array.from({ length: 16 }, (_, i) => `d${i}`).join('/');
+      mocks.asset.getPhotoFolderMovePreview.mockResolvedValue([{ folder: 'Илья/x', count: 1 }]);
+
+      await expect(sut.getPhotoFolderMovePreview({ ...dto, to: deep })).rejects.toThrow('too deep');
+
+      setup('Илья/x');
+      await expect(sut.movePhotoFolderBatch({ ...dto, to: deep })).resolves.toMatchObject({ moved: 0, failed: 1 });
+      expect(mocks.storage.rename).not.toHaveBeenCalled();
+    });
+
+    it('should return a cursor when more files remain', async () => {
+      setup('Илья/2019');
+      const next = AssetFactory.create();
+      mocks.asset.getPhotoFolderMoveBatch.mockResolvedValue([
+        { id: still.id },
+        ...Array.from({ length: 12 }, () => ({ id: next.id })),
+      ]);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(undefined);
+
+      const result = await sut.movePhotoFolderBatch(dto);
+
+      expect(result.nextId).toBe(next.id);
+      expect(mocks.asset.getPhotoFolderMoveBatch).toHaveBeenCalledWith(
+        'Илья',
+        expect.any(String),
+        expect.any(Date),
+        undefined,
+        13,
+      );
+    });
+
+    it('should move a Live Photo companion and give it the folder of the still', async () => {
+      setup('Илья/2019');
+      const motion = AssetFactory.from({
+        type: AssetType.Video,
+        originalPath: `/data/library/${user.id}/Илья/clip.mov`,
+      })
+        .owner(user)
+        .exif()
+        .build();
+      const live = { ...still, livePhotoVideoId: motion.id };
+      mocks.assetJob.getForStorageTemplateJob.mockImplementation((id) =>
+        Promise.resolve(getForStorageTemplate(id === live.id ? live : motion)),
+      );
+      mocks.asset.getMetadataByKey.mockImplementation((id) =>
+        Promise.resolve({
+          key: AssetMetadataKey.PhotoSource,
+          value: { sourceId: null, folder: id === live.id ? 'Илья/2019' : 'Илья' },
+          updatedAt: new Date(),
+        }),
+      );
+
+      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 1, failed: 0 });
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(motion.id, [
+        { key: AssetMetadataKey.PhotoSource, value: { sourceId: null, folder: 'Слава - Старые Фото/Илья/2019' } },
+      ]);
+    });
+
+    it('should list folders even when the storage template does not use them', async () => {
+      mocks.asset.getPhotoFolders.mockResolvedValue([{ folder: 'Илья', count: 3 }]);
+
+      await expect(sut.getPhotoFolders()).resolves.toEqual({ folders: [{ folder: 'Илья', count: 3 }] });
+    });
+
+    it('should show where every folder inside would go', async () => {
+      setup('Илья');
+      mocks.asset.getPhotoFolderMovePreview.mockResolvedValue([
+        { folder: 'Илья', count: 3 },
+        { folder: 'Илья/2019', count: 5 },
+      ]);
+
+      await expect(sut.getPhotoFolderMovePreview(dto)).resolves.toMatchObject({
+        folders: [
+          { folder: 'Илья', target: 'Слава - Старые Фото/Илья', count: 3 },
+          { folder: 'Илья/2019', target: 'Слава - Старые Фото/Илья/2019', count: 5 },
+        ],
+      });
+    });
+  });
+
   describe('getStorageTemplateOptions', () => {
     it('should send back the datetime variables', () => {
       expect(sut.getStorageTemplateOptions()).toEqual({

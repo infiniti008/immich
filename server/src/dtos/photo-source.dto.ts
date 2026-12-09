@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import z from 'zod';
-import { isPhotoSourceFolder } from 'src/utils/photo-source.js';
+import { isPhotoSourceFolder, isPhotoSourcePath } from 'src/utils/photo-source.js';
 
 const PhotoSourceUpdateSchema = z
   .object({
@@ -47,6 +47,36 @@ const PhotoSourceMoveResultSchema = z
   })
   .meta({ id: 'PhotoSourceMoveResultDto' });
 
+const PhotoFolderPathSchema = z.string().refine(isPhotoSourcePath, 'Must be a valid folder path');
+
+const PhotoFolderMoveQuerySchema = z
+  .object({ from: PhotoFolderPathSchema, to: PhotoFolderPathSchema })
+  .meta({ id: 'PhotoFolderMoveQueryDto' });
+
+const PhotoFolderMovePreviewSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    before: z.iso.datetime(),
+    folders: z.array(z.object({ folder: z.string(), target: z.string(), count: z.number().int() })),
+  })
+  .meta({ id: 'PhotoFolderMovePreviewDto' });
+
+const PhotoFolderMoveSchema = z
+  .object({
+    from: PhotoFolderPathSchema,
+    to: PhotoFolderPathSchema,
+    before: z.iso.datetime(),
+    afterId: z.uuidv4().optional(),
+  })
+  .meta({ id: 'PhotoFolderMoveDto' });
+
+const PhotoFoldersSchema = z.object({ folders: z.array(PhotoSourceFolderCountSchema) }).meta({ id: 'PhotoFoldersDto' });
+
+export class PhotoFolderMoveQueryDto extends createZodDto(PhotoFolderMoveQuerySchema) {}
+export class PhotoFolderMovePreviewDto extends createZodDto(PhotoFolderMovePreviewSchema) {}
+export class PhotoFolderMoveDto extends createZodDto(PhotoFolderMoveSchema) {}
+export class PhotoFoldersDto extends createZodDto(PhotoFoldersSchema) {}
 export class PhotoSourceDto extends createZodDto(PhotoSourceSchema) {}
 export class PhotoSourceUpdateDto extends createZodDto(PhotoSourceUpdateSchema) {}
 export class PhotoSourcesDto extends createZodDto(PhotoSourcesSchema) {}
