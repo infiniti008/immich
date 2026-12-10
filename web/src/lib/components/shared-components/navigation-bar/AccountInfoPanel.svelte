@@ -12,6 +12,7 @@
   import { fade } from 'svelte/transition';
   import { page } from '$app/state';
   import UserAvatar from '../UserAvatar.svelte';
+  import AccountSwitcher from './AccountSwitcher.svelte';
 
   type Props = {
     onClose?: () => void;
@@ -90,6 +91,8 @@
       {/if}
     </div>
   </div>
+
+  <AccountSwitcher />
 
   <div class="mb-4 flex flex-col">
     <Button

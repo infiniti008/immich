@@ -100,11 +100,12 @@ export class AuthController {
   ): Promise<LogoutResponseDto> {
     const authType = (request.cookies || {})[ImmichCookie.AuthType];
 
-    const body = await this.service.logout(auth, authType);
+    const body = await this.service.logout(auth, authType, request.cookies?.[ImmichCookie.SwitchReturnToken]);
     return respondWithoutCookie(res, body, [
       ImmichCookie.AccessToken,
       ImmichCookie.AuthType,
       ImmichCookie.IsAuthenticated,
+      ImmichCookie.SwitchReturnToken,
     ]);
   }
 

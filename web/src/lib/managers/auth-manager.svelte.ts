@@ -4,6 +4,7 @@ import { getAdminConfigQuery } from '#lib/queries/config-admin.query.ts';
 import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
 import { getAboutInfoQuery } from '#lib/queries/server-info.query.ts';
 import { Route } from '#lib/route.ts';
+import { followAccountSwitches } from '#lib/utils/account-switch.ts';
 import { isSharedLinkRoute } from '#lib/utils/navigation.ts';
 import {
   getMyPreferences,
@@ -48,6 +49,7 @@ class AuthManager {
     eventManager.on({
       SessionDelete: () => goto(Route.logout()),
     });
+    followAccountSwitches();
   }
 
   async load() {

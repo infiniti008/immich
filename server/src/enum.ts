@@ -19,6 +19,7 @@ export enum ImmichCookie {
   AuthType = 'immich_auth_type',
   IsAuthenticated = 'immich_is_authenticated',
   SharedLinkToken = 'immich_shared_link_token',
+  SwitchReturnToken = 'immich_switch_return_token',
   OAuthState = 'immich_oauth_state',
   OAuthCodeVerifier = 'immich_oauth_code_verifier',
 }
@@ -389,6 +390,7 @@ export enum SystemMetadataKey {
   MaintenanceMode = 'maintenance-mode',
   SystemConfig = 'system-config',
   PhotoSources = 'photo-sources',
+  FamilyAccounts = 'family-accounts',
   SystemFlags = 'system-flags',
   VersionCheckState = 'version-check-state',
   License = 'license',

@@ -10,6 +10,7 @@
   import { Alert, CommandPaletteDefaultProvider, Container } from '@immich/ui';
   import {
     mdiAccountOutline,
+    mdiAccountSwitch,
     mdiBackupRestore,
     mdiBellOutline,
     mdiBookshelf,
@@ -36,6 +37,7 @@
   import AuthSettings from './AuthSettings.svelte';
   import BackupSettings from './BackupSettings.svelte';
   import FFmpegSettings from './FFmpegSettings.svelte';
+  import FamilyAccountsSettings from './FamilyAccountsSettings.svelte';
   import ImageSettings from './ImageSettings.svelte';
   import IntegrityChecksSettings from './IntegrityChecksSettings.svelte';
   import JobSettings from './JobSettings.svelte';
@@ -82,6 +84,13 @@
       subtitle: $t('admin.backup_settings_description'),
       key: 'backup',
       icon: mdiBackupRestore,
+    },
+    {
+      component: FamilyAccountsSettings,
+      title: $t('admin.family_accounts'),
+      subtitle: $t('admin.family_accounts_description'),
+      key: 'family-accounts',
+      icon: mdiAccountSwitch,
     },
     {
       component: ImageSettings,

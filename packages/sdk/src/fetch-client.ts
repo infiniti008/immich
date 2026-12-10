@@ -14,6 +14,18 @@ const oazapfts = Oazapfts.runtime(defaults);
 export const servers = {
     server1: "/api"
 };
+export type SwitchableAccountDto = {
+    email: string;
+    id: string;
+    name: string;
+};
+export type SwitchOptionsDto = {
+    accounts: SwitchableAccountDto[];
+    returnTo: (SwitchableAccountDto) | null;
+};
+export type SwitchAccountDto = {
+    userId: string;
+};
 export type UserResponseDto = {
     avatarColor: UserAvatarColor;
     /** User email */
@@ -523,6 +535,18 @@ export type DatabaseBackupListResponseDto = {
 export type DatabaseBackupUploadDto = {
     /** Database backup file */
     file?: Blob;
+};
+export type FamilyAccountDto = {
+    email: string;
+    family: boolean;
+    id: string;
+    name: string;
+};
+export type FamilyAccountsDto = {
+    accounts: FamilyAccountDto[];
+};
+export type FamilyAccountsUpdateDto = {
+    userIds: string[];
 };
 export type IntegrityReportResponseDto = {
     items: {
@@ -4014,6 +4038,38 @@ export type SyncUserV1 = {
     profileChangedAt: string;
 };
 /**
+ * Get the accounts that can be switched to
+ */
+export function getSwitchOptions(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SwitchOptionsDto;
+    }>("/account-switch", {
+        ...opts
+    }));
+}
+/**
+ * Switch to a family account
+ */
+export function switchAccount({ switchAccountDto }: {
+    switchAccountDto: SwitchAccountDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/account-switch", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: switchAccountDto
+    })));
+}
+/**
+ * Return from a family account
+ */
+export function switchBack(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/account-switch/return", {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
  * List all activities
  */
 export function getActivities({ albumId, assetId, level, $type, userId }: {
@@ -4312,6 +4368,32 @@ export function downloadDatabaseBackup({ filename }: {
     }>(`/admin/database-backups/${encodeURIComponent(filename)}`, {
         ...opts
     }));
+}
+/**
+ * List family accounts
+ */
+export function getFamilyAccounts(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAccountsDto;
+    }>("/admin/family-accounts", {
+        ...opts
+    }));
+}
+/**
+ * Set family accounts
+ */
+export function updateFamilyAccounts({ familyAccountsUpdateDto }: {
+    familyAccountsUpdateDto: FamilyAccountsUpdateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAccountsDto;
+    }>("/admin/family-accounts", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: familyAccountsUpdateDto
+    })));
 }
 /**
  * Get integrity report by type

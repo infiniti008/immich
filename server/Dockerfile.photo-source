@@ -1,9 +1,9 @@
 FROM ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd
 
 COPY enum.js /usr/src/app/server/dist/
-COPY controllers/asset-media.controller.js controllers/config-admin.controller.js /usr/src/app/server/dist/controllers/
-COPY dtos/env.dto.js dtos/photo-source.dto.js /usr/src/app/server/dist/dtos/
-COPY repositories/asset.repository.js repositories/config.repository.js /usr/src/app/server/dist/repositories/
-COPY services/asset-media.service.js services/asset.service.js services/storage-template.service.js services/system-config.service.js /usr/src/app/server/dist/services/
-COPY utils/photo-source.js /usr/src/app/server/dist/utils/
+COPY controllers/account-switch.controller.js controllers/asset-media.controller.js controllers/auth.controller.js controllers/config-admin.controller.js controllers/index.js /usr/src/app/server/dist/controllers/
+COPY dtos/account-switch.dto.js dtos/env.dto.js dtos/photo-source.dto.js /usr/src/app/server/dist/dtos/
+COPY repositories/asset.repository.js repositories/config.repository.js repositories/session.repository.js /usr/src/app/server/dist/repositories/
+COPY services/account-switch.service.js services/asset-media.service.js services/asset.service.js services/auth.service.js services/index.js services/storage-template.service.js services/system-config.service.js /usr/src/app/server/dist/services/
+COPY utils/photo-source.js utils/response.js /usr/src/app/server/dist/utils/
 COPY --from=photo-source-web / /build/www/

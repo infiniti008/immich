@@ -6,6 +6,7 @@ import { AssetFileService } from 'src/services/asset-file.service.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { AuthAdminService } from 'src/services/auth-admin.service.js';
+import { AccountSwitchService } from 'src/services/account-switch.service.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { CliService } from 'src/services/cli.service.js';
 import { ClusterGroupService } from 'src/services/cluster-group.service.js';
@@ -62,6 +63,7 @@ export const services = [
   AssetFileService,
   AssetMediaService,
   AssetService,
+  AccountSwitchService,
   AuthService,
   AuthAdminService,
   CliService,

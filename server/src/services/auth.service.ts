@@ -76,12 +76,23 @@ export class AuthService extends BaseService {
     return this.createLoginResponse(user, details);
   }
 
-  async logout(auth: AuthDto, authType: AuthType): Promise<LogoutResponseDto> {
+  async logout(auth: AuthDto, authType: AuthType, returnToken?: string): Promise<LogoutResponseDto> {
     let oauthBearerToken: string | undefined;
     if (auth.session) {
       const session = await this.sessionRepository.get(auth.session.id);
       oauthBearerToken = session?.oauthBearerToken ?? undefined;
       await this.sessionRepository.delete(auth.session.id);
+      // Signing out of a switched account signs the administrator behind it out as well
+      if (returnToken && session?.parentId) {
+        const parent = await this.sessionRepository.getByToken(this.cryptoRepository.hashSha256(returnToken));
+        if (parent?.id === session.parentId) {
+          // the identity provider has to be told about the administrator's sign in, not the switched one
+          const parentSession = await this.sessionRepository.get(parent.id);
+          oauthBearerToken ??= parentSession?.oauthBearerToken ?? undefined;
+          await this.sessionRepository.delete(parent.id);
+          await this.eventRepository.emit('SessionDelete', { sessionId: parent.id });
+        }
+      }
       await this.eventRepository.emit('SessionDelete', { sessionId: auth.session.id });
     }
 

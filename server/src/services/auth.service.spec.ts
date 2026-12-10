@@ -189,6 +189,7 @@ describe(AuthService.name, () => {
         expiresAt: null,
         oauthBearerToken: 'id-token',
         pinExpiresAt: null,
+        parentId: null,
       });
       mocks.session.delete.mockResolvedValue();
 
@@ -240,6 +241,7 @@ describe(AuthService.name, () => {
         expiresAt: null,
         oauthBearerToken: null,
         pinExpiresAt: null,
+        parentId: null,
       });
       mocks.session.delete.mockResolvedValue();
 

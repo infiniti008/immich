@@ -57,7 +57,14 @@ export const respondWithCookie = <T>(res: Response, body: T, { isSecure, values 
     // no httpOnly so that the client can know the auth state
     [ImmichCookie.IsAuthenticated]: { ...defaults, httpOnly: false },
     [ImmichCookie.SharedLinkToken]: { ...defaults, maxAge: Duration.fromObject({ days: 1 }).toMillis() },
+    // the way back to the administrator lives no longer than the session it leads back from
+    [ImmichCookie.SwitchReturnToken]: { ...defaults, maxAge: Duration.fromObject({ hours: 12 }).toMillis() },
   };
+
+  // a new sign in must not inherit the way back of an earlier one
+  if (res.req?.cookies?.[ImmichCookie.SwitchReturnToken] && values.some(({ key }) => key === ImmichCookie.AuthType)) {
+    res.clearCookie(ImmichCookie.SwitchReturnToken);
+  }
 
   for (const { key, value } of values) {
     if (value === null) {
