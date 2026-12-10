@@ -491,13 +491,14 @@ export class AssetRepository {
       .execute();
   }
 
-  async getPhotoFolders(libraryPrefix: string) {
+  async getPhotoFolders(ownerId: string, libraryPrefix: string) {
     const folder = sql<string>`asset_metadata.value->>'folder'`;
     const counts = await this.db
       .selectFrom('asset_metadata')
       .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
       .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
       .where(folder, 'is not', null)
+      .where('asset.ownerId', '=', ownerId)
       .where(this.photoSourceMoveEligibility(libraryPrefix))
       .select((eb) => [folder.as('folder'), eb.fn.countAll<number>().as('count')])
       .groupBy(folder)
@@ -508,20 +509,21 @@ export class AssetRepository {
   }
 
   // Assets tagged with the folder itself or with a folder inside it
-  private photoFolderMoveQuery(from: string, libraryPrefix: string, before: Date) {
+  private photoFolderMoveQuery(ownerId: string, from: string, libraryPrefix: string, before: Date) {
     const folder = sql<string>`asset_metadata.value->>'folder'`;
     return this.db
       .selectFrom('asset_metadata')
       .innerJoin('asset', 'asset.id', 'asset_metadata.assetId')
       .where('asset_metadata.key', '=', AssetMetadataKey.PhotoSource)
       .where(sql<boolean>`(${folder} = ${from} OR starts_with(${folder}, ${from + '/'}))`)
+      .where('asset.ownerId', '=', ownerId)
       .where('asset.createdAt', '<=', before)
       .where(this.photoSourceMoveEligibility(libraryPrefix));
   }
 
-  async getPhotoFolderMovePreview(from: string, libraryPrefix: string, before: Date) {
+  async getPhotoFolderMovePreview(ownerId: string, from: string, libraryPrefix: string, before: Date) {
     const folder = sql<string>`asset_metadata.value->>'folder'`;
-    const counts = await this.photoFolderMoveQuery(from, libraryPrefix, before)
+    const counts = await this.photoFolderMoveQuery(ownerId, from, libraryPrefix, before)
       .select((eb) => [folder.as('folder'), eb.fn.countAll<number>().as('count')])
       .groupBy(folder)
       .orderBy('folder')
@@ -531,13 +533,14 @@ export class AssetRepository {
   }
 
   getPhotoFolderMoveBatch(
+    ownerId: string,
     from: string,
     libraryPrefix: string,
     before: Date,
     afterId: string | undefined,
     limit: number,
   ) {
-    return this.photoFolderMoveQuery(from, libraryPrefix, before)
+    return this.photoFolderMoveQuery(ownerId, from, libraryPrefix, before)
       .select('asset.id')
       .$if(Boolean(afterId), (qb) => qb.where('asset.id', '>', afterId!))
       .orderBy('asset.id')

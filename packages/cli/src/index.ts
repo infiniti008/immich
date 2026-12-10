@@ -117,13 +117,15 @@ program
 program
   .command('folders')
   .description('List the folders files are stored in on the server (needs an admin API key)')
-  .action(() => listFolders(program.opts()));
+  .addOption(new Option('--user <email>', 'Account to look at, your own by default'))
+  .action((options) => listFolders(program.opts(), options));
 
 program
   .command('move')
   .description('Move files between server folders, with their subfolders (needs an admin API key)')
   .argument('<from>', 'Server folder to move, for example "Илья"')
   .argument('<to>', 'New location for it, for example "Слава - Старые Фото/Илья"')
+  .addOption(new Option('--user <email>', 'Account to move files in, your own by default'))
   .addOption(new Option('-n, --dry-run', 'Only show what would be moved').default(false))
   .action((from, to, options) => moveFolder(from, to, program.opts(), options));
 

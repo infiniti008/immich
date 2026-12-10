@@ -462,6 +462,8 @@ export type PhotoFolderMoveDto = {
     before: string;
     "from": string;
     to: string;
+    /** Email of the owner, the caller by default */
+    user?: string;
 };
 export type PhotoSourceMoveResultDto = {
     failed: number;
@@ -4126,27 +4128,33 @@ export function getAdminConfigDefaults(opts?: Oazapfts.RequestOpts) {
 /**
  * List photo folders
  */
-export function getPhotoFolders(opts?: Oazapfts.RequestOpts) {
+export function getPhotoFolders({ user }: {
+    user?: string;
+}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: PhotoFoldersDto;
-    }>("/admin/config/photo-folders", {
+    }>(`/admin/config/photo-folders${QS.query(QS.explode({
+        user
+    }))}`, {
         ...opts
     }));
 }
 /**
  * Preview a photo folder move
  */
-export function getPhotoFolderMovePreview({ $from, to }: {
+export function getPhotoFolderMovePreview({ $from, to, user }: {
     $from: string;
     to: string;
+    user?: string;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: PhotoFolderMovePreviewDto;
     }>(`/admin/config/photo-folders/move${QS.query(QS.explode({
         "from": $from,
-        to
+        to,
+        user
     }))}`, {
         ...opts
     }));

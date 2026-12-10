@@ -1,11 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
+import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { AdminConfigDto } from 'src/dtos/config.dto.js';
 import {
   PhotoFolderMoveDto,
   PhotoFolderMovePreviewDto,
   PhotoFolderMoveQueryDto,
+  PhotoFolderQueryDto,
   PhotoFoldersDto,
   PhotoSourceDto,
   PhotoSourceMoveDto,
@@ -15,7 +17,7 @@ import {
   PhotoSourcesDto,
 } from 'src/dtos/photo-source.dto.js';
 import { ApiTag, Permission } from 'src/enum.js';
-import { Authenticated } from 'src/middleware/auth.guard.js';
+import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { SystemConfigService } from 'src/services/system-config.service.js';
 
@@ -115,8 +117,8 @@ export class ConfigAdminController {
     description: 'List the folders that tagged originals are stored in, with the number of files in each.',
     history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
   })
-  getPhotoFolders(): Promise<PhotoFoldersDto> {
-    return this.storageTemplateService.getPhotoFolders();
+  getPhotoFolders(@Auth() auth: AuthDto, @Query() query: PhotoFolderQueryDto): Promise<PhotoFoldersDto> {
+    return this.storageTemplateService.getPhotoFolders(auth, query);
   }
 
   @Get('photo-folders/move')
@@ -126,8 +128,11 @@ export class ConfigAdminController {
     description: 'List the folders inside the given one and where their files would go.',
     history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
   })
-  getPhotoFolderMovePreview(@Query() query: PhotoFolderMoveQueryDto): Promise<PhotoFolderMovePreviewDto> {
-    return this.storageTemplateService.getPhotoFolderMovePreview(query);
+  getPhotoFolderMovePreview(
+    @Auth() auth: AuthDto,
+    @Query() query: PhotoFolderMoveQueryDto,
+  ): Promise<PhotoFolderMovePreviewDto> {
+    return this.storageTemplateService.getPhotoFolderMovePreview(auth, query);
   }
 
   @Post('photo-folders/move')
@@ -139,8 +144,8 @@ export class ConfigAdminController {
       'Move the next group of files from one folder, with its subfolders, to another. Continue with the returned cursor.',
     history: new HistoryBuilder().added('v3.4.2').alpha('v3.4.2'),
   })
-  movePhotoFolderBatch(@Body() dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
-    return this.storageTemplateService.movePhotoFolderBatch(dto);
+  movePhotoFolderBatch(@Auth() auth: AuthDto, @Body() dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
+    return this.storageTemplateService.movePhotoFolderBatch(auth, dto);
   }
 
   @Put('photo-sources/:sourceId')

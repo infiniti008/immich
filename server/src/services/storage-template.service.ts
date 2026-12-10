@@ -5,11 +5,13 @@ import path from 'node:path';
 import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
+import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ConfigTemplateStorageOptionDto } from 'src/dtos/config.dto.js';
 import {
   PhotoFolderMoveDto,
   PhotoFolderMovePreviewDto,
   PhotoFolderMoveQueryDto,
+  PhotoFolderQueryDto,
   PhotoFoldersDto,
   PhotoSourceMoveDto,
   PhotoSourceMovePreviewDto,
@@ -176,9 +178,24 @@ export class StorageTemplateService extends BaseService {
     return StorageCore.getBaseFolder(StorageFolder.Library) + path.sep;
   }
 
-  async getPhotoFolders(): Promise<PhotoFoldersDto> {
+  // Folder names repeat between accounts, so listing and moving never cross from one owner to another
+  private async getPhotoFolderOwnerId(auth: AuthDto, email?: string) {
+    if (!email) {
+      return auth.user.id;
+    }
+
+    const user = await this.userRepository.getByEmail(email);
+    if (!user) {
+      throw new BadRequestException(`There is no user with the email "${email}"`);
+    }
+
+    return user.id;
+  }
+
+  async getPhotoFolders(auth: AuthDto, { user }: PhotoFolderQueryDto): Promise<PhotoFoldersDto> {
+    const ownerId = await this.getPhotoFolderOwnerId(auth, user);
     const libraryPrefix = StorageCore.getBaseFolder(StorageFolder.Library) + path.sep;
-    return { folders: await this.assetRepository.getPhotoFolders(libraryPrefix) };
+    return { folders: await this.assetRepository.getPhotoFolders(ownerId, libraryPrefix) };
   }
 
   private async getPhotoFolderMoveTarget({ from, to }: { from: string; to: string }) {
@@ -194,10 +211,11 @@ export class StorageTemplateService extends BaseService {
     return { ...target, libraryPrefix: await this.getPhotoSourceLibraryPrefix() };
   }
 
-  async getPhotoFolderMovePreview(query: PhotoFolderMoveQueryDto): Promise<PhotoFolderMovePreviewDto> {
+  async getPhotoFolderMovePreview(auth: AuthDto, query: PhotoFolderMoveQueryDto): Promise<PhotoFolderMovePreviewDto> {
     const { from, to, libraryPrefix } = await this.getPhotoFolderMoveTarget(query);
+    const ownerId = await this.getPhotoFolderOwnerId(auth, query.user);
     const before = new Date();
-    const folders = await this.assetRepository.getPhotoFolderMovePreview(from, libraryPrefix, before);
+    const folders = await this.assetRepository.getPhotoFolderMovePreview(ownerId, from, libraryPrefix, before);
     const targets = folders.map(({ folder, count }) => ({ folder, target: to + folder.slice(from.length), count }));
     const invalid = targets.find(({ target }) => !isPhotoSourcePath(target));
     if (invalid) {
@@ -207,7 +225,7 @@ export class StorageTemplateService extends BaseService {
     return { from, to, before: before.toISOString(), folders: targets };
   }
 
-  async movePhotoFolderBatch(dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
+  async movePhotoFolderBatch(auth: AuthDto, dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
     return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
       const { from, to, libraryPrefix } = await this.getPhotoFolderMoveTarget(dto);
       const before = new Date(dto.before);
@@ -215,7 +233,9 @@ export class StorageTemplateService extends BaseService {
         throw new BadRequestException('The move preview is no longer valid. Preview the move again.');
       }
 
+      const ownerId = await this.getPhotoFolderOwnerId(auth, dto.user);
       const candidates = await this.assetRepository.getPhotoFolderMoveBatch(
+        ownerId,
         from,
         libraryPrefix,
         before,

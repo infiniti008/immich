@@ -1,7 +1,11 @@
 import { getPhotoFolderMovePreview, getPhotoFolders, movePhotoFolderBatch, Permission } from '@immich/sdk';
 import { authenticate, BaseOptions, requirePermissions } from 'src/utils.js';
 
-export interface MoveOptions {
+export interface FolderOptions {
+  user?: string;
+}
+
+export interface MoveOptions extends FolderOptions {
   dryRun?: boolean;
 }
 
@@ -14,11 +18,11 @@ export const normalizeFolder = (value: string) =>
     .join('/')
     .normalize('NFC');
 
-export const listFolders = async (options: BaseOptions) => {
+export const listFolders = async (options: BaseOptions, { user }: FolderOptions = {}) => {
   await authenticate(options);
   await requirePermissions([Permission.AdminConfigRead]);
 
-  const { folders } = await getPhotoFolders();
+  const { folders } = await getPhotoFolders({ user });
   for (const { folder, count } of folders) {
     console.log(`${count}\t${folder}`);
   }
@@ -37,7 +41,7 @@ export const moveFolder = async (from: string, to: string, options: BaseOptions,
     moveOptions.dryRun ? [Permission.AdminConfigRead] : [Permission.AdminConfigRead, Permission.AdminConfigUpdate],
   );
 
-  const preview = await getPhotoFolderMovePreview({ $from: source, to: destination });
+  const preview = await getPhotoFolderMovePreview({ $from: source, to: destination, user: moveOptions.user });
   const total = preview.folders.reduce((sum, { count }) => sum + count, 0);
   if (total === 0) {
     console.log(`Nothing to move: no files are filed under "${source}".`);
@@ -59,7 +63,7 @@ export const moveFolder = async (from: string, to: string, options: BaseOptions,
   let afterId: string | undefined;
   do {
     const result = await movePhotoFolderBatch({
-      photoFolderMoveDto: { from: source, to: destination, before: preview.before, afterId },
+      photoFolderMoveDto: { from: source, to: destination, before: preview.before, afterId, user: moveOptions.user },
     });
     moved += result.moved;
     failed += result.failed;

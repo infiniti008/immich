@@ -4,6 +4,7 @@ import { AssetFileType, AssetMetadataKey, AssetPathType, AssetType, JobStatus, S
 import { StorageTemplateService } from 'src/services/storage-template.service.js';
 import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
+import { AuthFactory } from 'test/factories/auth.factory.js';
 import { UserFactory } from 'test/factories/user.factory.js';
 import { userStub } from 'test/fixtures/user.stub.js';
 import { getForAlbum, getForStorageTemplate } from 'test/mappers.js';
@@ -145,6 +146,7 @@ describe(StorageTemplateService.name, () => {
       .owner(user)
       .exif()
       .build();
+    const auth = AuthFactory.create(user);
     const dto = { from: 'Илья', to: 'Слава - Старые Фото/Илья', before: new Date(0).toISOString() };
 
     const setup = (folder: string) => {
@@ -179,7 +181,7 @@ describe(StorageTemplateService.name, () => {
     it('should move a nested file to the same subfolder under the new folder', async () => {
       setup('Илья/2019');
 
-      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 1, failed: 0, nextId: null });
+      await expect(sut.movePhotoFolderBatch(auth, dto)).resolves.toMatchObject({ moved: 1, failed: 0, nextId: null });
       expect(mocks.storage.rename).toHaveBeenCalledWith(
         still.originalPath,
         `/data/library/${user.id}/Слава - Старые Фото/Илья/2019/${still.originalFileName}`,
@@ -192,7 +194,7 @@ describe(StorageTemplateService.name, () => {
     it('should leave a file alone when only its folder name starts like the moved one', async () => {
       setup('Илья 2');
 
-      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 0, failed: 0 });
+      await expect(sut.movePhotoFolderBatch(auth, dto)).resolves.toMatchObject({ moved: 0, failed: 0 });
       expect(mocks.storage.rename).not.toHaveBeenCalled();
       expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
@@ -200,8 +202,8 @@ describe(StorageTemplateService.name, () => {
     it('should reject a destination inside the folder being moved', async () => {
       setup('Илья');
 
-      await expect(sut.movePhotoFolderBatch({ ...dto, to: 'Илья/Копия' })).rejects.toThrow('outside of it');
-      await expect(sut.movePhotoFolderBatch({ ...dto, to: 'Илья' })).rejects.toThrow('outside of it');
+      await expect(sut.movePhotoFolderBatch(auth, { ...dto, to: 'Илья/Копия' })).rejects.toThrow('outside of it');
+      await expect(sut.movePhotoFolderBatch(auth, { ...dto, to: 'Илья' })).rejects.toThrow('outside of it');
       expect(mocks.asset.getPhotoFolderMoveBatch).not.toHaveBeenCalled();
     });
 
@@ -211,7 +213,7 @@ describe(StorageTemplateService.name, () => {
         storageTemplate: { enabled: true, template: '{{y}}/{{filename}}' },
       });
 
-      await expect(sut.movePhotoFolderBatch(dto)).rejects.toThrow('not using the photo source');
+      await expect(sut.movePhotoFolderBatch(auth, dto)).rejects.toThrow('not using the photo source');
     });
 
     it('should reject a move whose target folder would be too deep', async () => {
@@ -219,10 +221,13 @@ describe(StorageTemplateService.name, () => {
       const deep = Array.from({ length: 16 }, (_, i) => `d${i}`).join('/');
       mocks.asset.getPhotoFolderMovePreview.mockResolvedValue([{ folder: 'Илья/x', count: 1 }]);
 
-      await expect(sut.getPhotoFolderMovePreview({ ...dto, to: deep })).rejects.toThrow('too deep');
+      await expect(sut.getPhotoFolderMovePreview(auth, { ...dto, to: deep })).rejects.toThrow('too deep');
 
       setup('Илья/x');
-      await expect(sut.movePhotoFolderBatch({ ...dto, to: deep })).resolves.toMatchObject({ moved: 0, failed: 1 });
+      await expect(sut.movePhotoFolderBatch(auth, { ...dto, to: deep })).resolves.toMatchObject({
+        moved: 0,
+        failed: 1,
+      });
       expect(mocks.storage.rename).not.toHaveBeenCalled();
     });
 
@@ -235,10 +240,11 @@ describe(StorageTemplateService.name, () => {
       ]);
       mocks.assetJob.getForStorageTemplateJob.mockResolvedValue(undefined);
 
-      const result = await sut.movePhotoFolderBatch(dto);
+      const result = await sut.movePhotoFolderBatch(auth, dto);
 
       expect(result.nextId).toBe(next.id);
       expect(mocks.asset.getPhotoFolderMoveBatch).toHaveBeenCalledWith(
+        user.id,
         'Илья',
         expect.any(String),
         expect.any(Date),
@@ -268,7 +274,7 @@ describe(StorageTemplateService.name, () => {
         }),
       );
 
-      await expect(sut.movePhotoFolderBatch(dto)).resolves.toMatchObject({ moved: 1, failed: 0 });
+      await expect(sut.movePhotoFolderBatch(auth, dto)).resolves.toMatchObject({ moved: 1, failed: 0 });
       expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(motion.id, [
         { key: AssetMetadataKey.PhotoSource, value: { sourceId: null, folder: 'Слава - Старые Фото/Илья/2019' } },
       ]);
@@ -277,7 +283,7 @@ describe(StorageTemplateService.name, () => {
     it('should list folders even when the storage template does not use them', async () => {
       mocks.asset.getPhotoFolders.mockResolvedValue([{ folder: 'Илья', count: 3 }]);
 
-      await expect(sut.getPhotoFolders()).resolves.toEqual({ folders: [{ folder: 'Илья', count: 3 }] });
+      await expect(sut.getPhotoFolders(auth, {})).resolves.toEqual({ folders: [{ folder: 'Илья', count: 3 }] });
     });
 
     it('should show where every folder inside would go', async () => {
@@ -287,12 +293,31 @@ describe(StorageTemplateService.name, () => {
         { folder: 'Илья/2019', count: 5 },
       ]);
 
-      await expect(sut.getPhotoFolderMovePreview(dto)).resolves.toMatchObject({
+      await expect(sut.getPhotoFolderMovePreview(auth, dto)).resolves.toMatchObject({
         folders: [
           { folder: 'Илья', target: 'Слава - Старые Фото/Илья', count: 3 },
           { folder: 'Илья/2019', target: 'Слава - Старые Фото/Илья/2019', count: 5 },
         ],
       });
+    });
+
+    it('should stay inside the account of the caller unless another one is named', async () => {
+      const other = UserFactory.create();
+      mocks.asset.getPhotoFolders.mockResolvedValue([]);
+      mocks.user.getByEmail.mockResolvedValue(other);
+
+      await sut.getPhotoFolders(auth, {});
+      await sut.getPhotoFolders(auth, { user: other.email });
+
+      expect(mocks.asset.getPhotoFolders).toHaveBeenNthCalledWith(1, user.id, expect.any(String));
+      expect(mocks.asset.getPhotoFolders).toHaveBeenNthCalledWith(2, other.id, expect.any(String));
+    });
+
+    it('should not move anything for an unknown account', async () => {
+      setup('Илья');
+
+      await expect(sut.movePhotoFolderBatch(auth, { ...dto, user: 'nobody@immich.test' })).rejects.toThrow('no user');
+      expect(mocks.asset.getPhotoFolderMoveBatch).not.toHaveBeenCalled();
     });
   });
 

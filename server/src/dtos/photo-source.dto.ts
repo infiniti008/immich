@@ -49,8 +49,12 @@ const PhotoSourceMoveResultSchema = z
 
 const PhotoFolderPathSchema = z.string().refine(isPhotoSourcePath, 'Must be a valid folder path');
 
+const PhotoFolderOwnerSchema = z.string().min(1).optional().describe('Email of the owner, the caller by default');
+
+const PhotoFolderQuerySchema = z.object({ user: PhotoFolderOwnerSchema }).meta({ id: 'PhotoFolderQueryDto' });
+
 const PhotoFolderMoveQuerySchema = z
-  .object({ from: PhotoFolderPathSchema, to: PhotoFolderPathSchema })
+  .object({ from: PhotoFolderPathSchema, to: PhotoFolderPathSchema, user: PhotoFolderOwnerSchema })
   .meta({ id: 'PhotoFolderMoveQueryDto' });
 
 const PhotoFolderMovePreviewSchema = z
@@ -68,11 +72,13 @@ const PhotoFolderMoveSchema = z
     to: PhotoFolderPathSchema,
     before: z.iso.datetime(),
     afterId: z.uuidv4().optional(),
+    user: PhotoFolderOwnerSchema,
   })
   .meta({ id: 'PhotoFolderMoveDto' });
 
 const PhotoFoldersSchema = z.object({ folders: z.array(PhotoSourceFolderCountSchema) }).meta({ id: 'PhotoFoldersDto' });
 
+export class PhotoFolderQueryDto extends createZodDto(PhotoFolderQuerySchema) {}
 export class PhotoFolderMoveQueryDto extends createZodDto(PhotoFolderMoveQuerySchema) {}
 export class PhotoFolderMovePreviewDto extends createZodDto(PhotoFolderMovePreviewSchema) {}
 export class PhotoFolderMoveDto extends createZodDto(PhotoFolderMoveSchema) {}

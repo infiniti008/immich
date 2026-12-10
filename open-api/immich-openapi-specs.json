@@ -486,7 +486,18 @@
       "get": {
         "description": "List the folders that tagged originals are stored in, with the number of files in each.",
         "operationId": "getPhotoFolders",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "user",
+            "required": false,
+            "in": "query",
+            "description": "Email of the owner, the caller by default",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -547,6 +558,16 @@
             "required": true,
             "in": "query",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "required": false,
+            "in": "query",
+            "description": "Email of the owner, the caller by default",
+            "schema": {
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -26763,6 +26784,11 @@
             "type": "string"
           },
           "to": {
+            "type": "string"
+          },
+          "user": {
+            "description": "Email of the owner, the caller by default",
+            "minLength": 1,
             "type": "string"
           }
         },

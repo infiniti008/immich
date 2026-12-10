@@ -87,6 +87,21 @@ describe('moveFolder', () => {
   });
 });
 
+describe('moveFolder for another account', () => {
+  it('passes the account to the preview and to every batch', async () => {
+    vi.resetAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    preview.mockResolvedValue({ before: 'now', folders: [{ folder: 'A', target: 'B', count: 1 }] } as never);
+    // eslint-disable-next-line unicorn/no-null
+    batch.mockResolvedValue({ moved: 1, failed: 0, nextId: null });
+
+    await moveFolder('A', 'B', options, { user: 'parents@immich.test' });
+
+    expect(preview).toHaveBeenCalledWith({ $from: 'A', to: 'B', user: 'parents@immich.test' });
+    expect(batch.mock.calls[0][0].photoFolderMoveDto.user).toBe('parents@immich.test');
+  });
+});
+
 describe('listFolders', () => {
   it('prints every folder with its count', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
