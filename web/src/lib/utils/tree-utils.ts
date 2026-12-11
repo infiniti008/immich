@@ -10,6 +10,9 @@ export class TreeNode extends Map<string, TreeNode> {
   hasAssets: boolean;
   id: string | undefined;
   color: string | undefined;
+  /** folder trees only: what the folder and its subfolders hold */
+  hasOrdinary: boolean | undefined;
+  hasLocked: boolean | undefined;
   private _parents: TreeNode[] | undefined;
   private _children: TreeNode[] | undefined;
 

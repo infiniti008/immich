@@ -2153,6 +2153,7 @@
   "show_in_timeline_setting_description": "Show photos and videos from this user in your timeline",
   "show_keyboard_shortcuts": "Show keyboard shortcuts",
   "show_less": "Show less",
+  "show_locked_folders": "Show locked folders",
   "show_metadata": "Show metadata",
   "show_more_fields": "{count, plural, one {Show # more field} other {Show # more fields}}",
   "show_or_hide_info": "Show or hide info",

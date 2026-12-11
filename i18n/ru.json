@@ -2132,6 +2132,7 @@
   "show_in_timeline_setting_description": "Отображать фото и видео этого пользователя на своей временной шкале",
   "show_keyboard_shortcuts": "Показать сочетания клавиш",
   "show_less": "Показать меньше",
+  "show_locked_folders": "Показать личные",
   "show_metadata": "Показывать метаданные",
   "show_more_fields": "Показать ещё {count, plural, one {# поле} many {# полей} other {# поля}}",
   "show_or_hide_info": "Показать или скрыть информацию",

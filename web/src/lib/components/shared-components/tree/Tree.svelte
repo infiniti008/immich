@@ -2,7 +2,7 @@
   import TreeItems from '#lib/components/shared-components/tree/TreeItems.svelte';
   import { TreeNode } from '#lib/utils/tree-utils.ts';
   import { Icon } from '@immich/ui';
-  import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
+  import { mdiChevronDown, mdiChevronRight, mdiFolderLock, mdiFolderLockOutline } from '@mdi/js';
 
   interface Props {
     node: TreeNode;
@@ -16,6 +16,9 @@
   const isTarget = $derived(active === node.path);
   const isActive = $derived(active === node.path || active.startsWith(node.value === '/' ? '/' : `${node.path}/`));
   let isOpen = $derived(isActive);
+
+  // everything inside is locked, so the folder is only here because of the PIN
+  const isLocked = $derived(node.hasLocked && !node.hasOrdinary);
 
   const onclick = (event: MouseEvent) => {
     event.preventDefault();
@@ -36,7 +39,7 @@
   {/if}
   <div class={node.size === 0 ? 'ml-[1.5em]' : ''}>
     <Icon
-      icon={isActive ? icons.active : icons.default}
+      icon={isLocked ? (isActive ? mdiFolderLock : mdiFolderLockOutline) : isActive ? icons.active : icons.default}
       class={isActive ? 'text-primary' : 'text-gray-400'}
       color={node.color}
       size="20"

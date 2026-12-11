@@ -93,7 +93,6 @@ export const Route = {
   archive: () => '/archive',
   favorites: () => '/favorites',
   locked: () => '/locked',
-  lockedFolders: (params?: { path?: string }) => '/locked/folders' + asQueryString(params),
   trash: () => '/trash',
   viewTrashedAsset: ({ id }: { id: string }) => `/trash/photos/${id}`,
   recentlyAdded: () => '/recently-added',

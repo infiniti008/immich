@@ -38,6 +38,7 @@
     viewerAssets?: AssetResponseDto[];
     assetInteraction: AssetMultiSelectManager;
     showArchiveIcon?: boolean;
+    showLockIcon?: boolean;
     viewport: Viewport;
     onEndReached?: (() => void) | undefined;
     showAssetName?: boolean;
@@ -53,6 +54,7 @@
     viewerAssets,
     assetInteraction,
     showArchiveIcon = false,
+    showLockIcon = false,
     viewport,
     onEndReached = undefined,
     showAssetName = false,
@@ -348,6 +350,7 @@
             onPreview={assetInteraction.selectionActive ? () => void navigateToAsset(asset) : undefined}
             onMouseEvent={() => assetMouseEventHandler(currentAsset)}
             {showArchiveIcon}
+            {showLockIcon}
             asset={currentAsset}
             selected={assetInteraction.hasSelectedAsset(currentAsset.id)}
             selectionCandidate={assetInteraction.hasSelectionCandidate(currentAsset.id)}

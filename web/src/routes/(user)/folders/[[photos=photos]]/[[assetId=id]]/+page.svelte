@@ -19,18 +19,27 @@
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
-  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
-  import { getAssetsByOriginalPathQuery, getFolderTreeQuery } from '#lib/queries/view.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { getFolderVisibilityAction } from '#lib/services/folder.service.ts';
+  import { getUserActions } from '#lib/services/user.service.ts';
+  import { isInsideLibrary } from '#lib/utils/folder-tree.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { getParentPath, joinPaths } from '#lib/utils/tree-utils.ts';
-  import { ActionButton, CommandPaletteDefaultProvider, IconButton, Text } from '@immich/ui';
-  import { mdiDotsVertical, mdiFolder, mdiFolderHome, mdiFolderOutline, mdiSelectAll } from '@mdi/js';
+  import { AssetVisibility } from '@immich/sdk';
+  import { ActionButton, CommandPaletteDefaultProvider, IconButton, Text, type ActionItem } from '@immich/ui';
+  import {
+    mdiDotsVertical,
+    mdiFolder,
+    mdiFolderHome,
+    mdiFolderOutline,
+    mdiLockOpenOutline,
+    mdiSelectAll,
+  } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+  import { page } from '$app/state';
   import type { PageData } from './$types';
 
   interface Props {
@@ -38,9 +47,6 @@
   }
 
   let { data }: Props = $props();
-
-  const query = createPreloadedQuery(getFolderTreeQuery);
-  const root = $derived(query.data);
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
   let folderScrollContainer: HTMLElement | undefined = $state();
@@ -58,13 +64,17 @@
     }
   });
 
-  afterNavigate(({ from, shallow, type }) => {
+  afterNavigate(({ from, to, shallow, type }) => {
     if (shallow && type === 'goto') return;
 
     assetMultiSelectManager.clear();
 
     if (isAssetViewerRoute(from) && folderScrollContainer) {
       folderScrollContainer.scrollTop = savedScrollTop;
+    }
+    // the viewer can lock or unlock a file
+    if (isAssetViewerRoute(from) && !isAssetViewerRoute(to)) {
+      void refreshAll();
     }
   });
 
@@ -74,9 +84,6 @@
 
   const triggerAssetUpdate = async () => {
     assetMultiSelectManager.clear();
-    if (data.tree.path) {
-      await queryClient.invalidateQueries({ queryKey: getAssetsByOriginalPathQuery(data.tree.path).queryKey });
-    }
     await refreshAll();
   };
 
@@ -92,22 +99,50 @@
     assetMultiSelectManager.selectAssets(data.pathAssets.map((asset) => toTimelineAsset(asset)));
   };
 
-  // the folder disappears from here once everything in it is locked, so step out of it
-  const leaveLockedFolder = async () => {
-    const parent = data.tree.parent?.path ?? getParentPath(data.tree.path);
-    await queryClient.invalidateQueries({ queryKey: ['view', 'folder'] });
-    await navigateToView(parent);
+  // the folder is not shown here any more, so step out of it
+  const leaveFolder = async () => {
+    await navigateToView(data.tree.parent?.path ?? getParentPath(data.tree.path));
     await refreshAll();
   };
 
-  const folderActions = $derived(
-    data.tree.parent
-      ? [getFolderVisibilityAction($t, { path: data.tree.path, name: data.tree.value, onDone: leaveLockedFolder })]
-      : [],
+  const handleSessionLocked = () => {
+    assetMultiSelectManager.clear();
+    return data.tree.parent && !data.tree.hasOrdinary ? leaveFolder() : refreshAll();
+  };
+
+  const ShowLocked = $derived<ActionItem>({
+    title: $t('show_locked_folders'),
+    icon: mdiLockOpenOutline,
+    onAction: () => goto(Route.pinPrompt({ continue: page.url.pathname + page.url.search })),
+  });
+  const { LockSession } = $derived(getUserActions($t));
+
+  const actions = $derived.by(() => {
+    const { tree, isElevated } = data;
+    const folder = { path: tree.path, name: tree.value };
+    const result: ActionItem[] = [];
+    const isMovable = isInsideLibrary(tree.path);
+    if (isMovable && tree.hasOrdinary) {
+      // without the PIN a locked folder is gone from this page
+      const onDone = isElevated ? triggerAssetUpdate : leaveFolder;
+      result.push(getFolderVisibilityAction($t, { ...folder, onDone }));
+    }
+    if (isMovable && tree.hasLocked) {
+      result.push(getFolderVisibilityAction($t, { ...folder, unlock: true, onDone: triggerAssetUpdate }));
+    }
+    result.push(isElevated ? LockSession : ShowLocked);
+    return result;
+  });
+
+  // locked files cannot go into albums or links and are deleted for good, so a selection with them has fewer actions
+  const selectedLocked = $derived(
+    assetMultiSelectManager.assets.filter((asset) => asset.visibility === AssetVisibility.Locked).length,
   );
+  const onlyOrdinary = $derived(selectedLocked === 0);
+  const onlyLocked = $derived(selectedLocked > 0 && selectedLocked === assetMultiSelectManager.assets.length);
 </script>
 
-<UserPageLayout title={data.meta.title} actions={folderActions}>
+<UserPageLayout title={data.meta.title} {actions}>
   {#snippet sidebar()}
     <Sidebar>
       <SkipLink target={`#${headerId}`} text={$t('skip_to_folders')} breakpoint="md" />
@@ -116,7 +151,7 @@
         <div class="h-full">
           <TreeItems
             icons={{ default: mdiFolderOutline, active: mdiFolder }}
-            tree={root}
+            tree={data.root}
             active={data.tree.path}
             getLink={getLinkForPath}
           />
@@ -125,7 +160,12 @@
     </Sidebar>
   {/snippet}
 
-  <OnEvents onAssetsDelete={refreshAll} onAssetsArchive={triggerAssetUpdate} onAssetsUnarchive={triggerAssetUpdate} />
+  <OnEvents
+    onAssetsDelete={refreshAll}
+    onAssetsArchive={triggerAssetUpdate}
+    onAssetsUnarchive={triggerAssetUpdate}
+    onSessionLocked={handleSessionLocked}
+  />
 
   <TreeBreadcrumbs node={data.tree} icon={mdiFolderHome} title={$t('folders')} getLink={getLinkForPath} />
 
@@ -140,6 +180,8 @@
           assetInteraction={assetMultiSelectManager}
           {viewport}
           showAssetName={true}
+          showLockIcon={true}
+          allowDeletion={onlyOrdinary}
           pageHeaderOffset={54}
           onReload={triggerAssetUpdate}
         />
@@ -151,9 +193,6 @@
 {#if assetMultiSelectManager.selectionActive}
   <div class="fixed inset-s-0 top-0 w-full">
     <AssetSelectControlBar>
-      {const Actions = $derived(getAssetBulkActions($t))}
-      <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
-      <ActionButton action={Actions.CreateSharedLink} />
       <IconButton
         shape="round"
         color="secondary"
@@ -162,37 +201,52 @@
         icon={mdiSelectAll}
         onclick={handleSelectAllAssets}
       />
-      <ActionButton action={Actions.AddToAlbum} />
-      <FavoriteAction
-        removeFavorite={assetMultiSelectManager.isAllFavorite}
-        onFavorite={function handleFavoriteUpdate(ids, isFavorite) {
-          if (data.pathAssets && data.pathAssets.length > 0) {
-            for (const id of ids) {
-              const asset = data.pathAssets.find((asset) => asset.id === id);
-              if (asset) {
-                asset.isFavorite = isFavorite;
+      {#if onlyOrdinary}
+        {const Actions = $derived(getAssetBulkActions($t))}
+        <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
+        <ActionButton action={Actions.CreateSharedLink} />
+        <ActionButton action={Actions.AddToAlbum} />
+        <FavoriteAction
+          removeFavorite={assetMultiSelectManager.isAllFavorite}
+          onFavorite={function handleFavoriteUpdate(ids, isFavorite) {
+            if (data.pathAssets && data.pathAssets.length > 0) {
+              for (const id of ids) {
+                const asset = data.pathAssets.find((asset) => asset.id === id);
+                if (asset) {
+                  asset.isFavorite = isFavorite;
+                }
               }
             }
-          }
-        }}
-      />
+          }}
+        />
 
-      <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
-        <DownloadAction menuItem />
-        <ChangeDate menuItem />
-        <ChangeDescription menuItem />
-        <ChangeLocation menuItem />
-        <ActionMenuItem action={Actions.Archive} />
-        <ActionMenuItem action={Actions.Unarchive} />
-        <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
-        <ActionMenuItem action={Actions.Tag} />
-        <DeleteAssets menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
-        <hr />
+        <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
+          <DownloadAction menuItem />
+          <ChangeDate menuItem />
+          <ChangeDescription menuItem />
+          <ChangeLocation menuItem />
+          <ActionMenuItem action={Actions.Archive} />
+          <ActionMenuItem action={Actions.Unarchive} />
+          <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+          <ActionMenuItem action={Actions.Tag} />
+          <DeleteAssets menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
+          <hr />
 
-        <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
-        <ActionMenuItem action={Actions.RefreshMetadataJob} />
-        <ActionMenuItem action={Actions.TranscodeVideoJob} />
-      </ButtonContextMenu>
+          <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
+          <ActionMenuItem action={Actions.RefreshMetadataJob} />
+          <ActionMenuItem action={Actions.TranscodeVideoJob} />
+        </ButtonContextMenu>
+      {:else}
+        <SetVisibilityAction unlock={onlyLocked} onVisibilitySet={handleSetVisibility} />
+        <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
+          <DownloadAction menuItem />
+          <ChangeDate menuItem />
+          <ChangeLocation menuItem />
+          {#if onlyLocked}
+            <DeleteAssets menuItem force onAssetDelete={triggerAssetUpdate} />
+          {/if}
+        </ButtonContextMenu>
+      {/if}
     </AssetSelectControlBar>
   </div>
 {/if}

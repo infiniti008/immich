@@ -17,6 +17,7 @@
     mdiCheckCircle,
     mdiFileGifBox,
     mdiHeart,
+    mdiLock,
     mdiMagnifyPlusOutline,
     mdiMotionPauseOutline,
     mdiMotionPlayOutline,
@@ -40,6 +41,7 @@
     disableLinkMouseOver?: boolean;
     readonly?: boolean;
     showArchiveIcon?: boolean;
+    showLockIcon?: boolean;
     showStackedIcon?: boolean;
     imageClass?: ClassValue;
     brokenAssetClass?: ClassValue;
@@ -62,6 +64,7 @@
     disableLinkMouseOver = false,
     readonly = false,
     showArchiveIcon = false,
+    showLockIcon = false,
     showStackedIcon = true,
     albumUsers = [],
     onClick = undefined,
@@ -336,6 +339,12 @@
         {#if !authManager.isSharedLink && showArchiveIcon && asset.visibility === AssetVisibility.Archive}
           <div class={['absolute inset-s-2 z-2', asset.isFavorite ? 'bottom-10' : 'bottom-2']}>
             <Icon data-testid="archive-icon" icon={mdiArchiveArrowDownOutline} size="24" class="text-white" />
+          </div>
+        {/if}
+
+        {#if showLockIcon && asset.visibility === AssetVisibility.Locked}
+          <div class={['absolute inset-s-2 z-2', asset.isFavorite ? 'bottom-10' : 'bottom-2']}>
+            <Icon data-testid="lock-icon" icon={mdiLock} size="24" class="text-white drop-shadow-md" />
           </div>
         {/if}
 

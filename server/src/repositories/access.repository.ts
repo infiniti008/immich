@@ -286,6 +286,16 @@ class AssetAccess {
         .where('asset.deletedAt', 'is', null)
         // a link made earlier must not keep showing what has been locked since
         .where('asset.visibility', '!=', AssetVisibility.Locked)
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('asset as photo')
+                .select('photo.id')
+                .whereRef('photo.livePhotoVideoId', '=', 'asset.id')
+                .where('photo.visibility', '=', sql.lit(AssetVisibility.Locked)),
+            ),
+          ),
+        )
         .where((eb) =>
           eb.or([
             eb('asset.id', '=', eb.fn.any('target.ids')),
