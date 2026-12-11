@@ -1,9 +1,73 @@
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import FolderUploadModal from '#lib/modals/FolderUploadModal.svelte';
+import { fileUploadHandler } from '#lib/utils/file-uploader.ts';
+import { getLibraryFolder } from '#lib/utils/folder-tree.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
-import { AssetVisibility, getFolderAssetIds, updateAssets } from '@immich/sdk';
+import type { TreeNode } from '#lib/utils/tree-utils.ts';
+import { AssetVisibility, getAssetsByOriginalPath, getFolderAssetIds, updateAssets } from '@immich/sdk';
 import { modalManager, toastManager, type ActionItem } from '@immich/ui';
-import { mdiLockOpenVariantOutline, mdiLockOutline } from '@mdi/js';
+import { mdiLockOpenVariantOutline, mdiLockOutline, mdiTrayArrowUp } from '@mdi/js';
 import { chunk } from 'lodash-es';
 import type { MessageFormatter } from 'svelte-i18n';
+import { refreshAll } from '$app/navigation';
+
+export type FolderUploadTarget = {
+  /** the folder as the folder view knows it */
+  path: string;
+  /** the same folder relative to the library, as the server takes it */
+  folder: string;
+  isLockedAssets: boolean;
+};
+
+/** The folder relative to the library of the signed-in account, if the folder view shows one of its folders */
+export const getUploadFolder = (path: string) =>
+  getLibraryFolder(path, authManager.user.storageLabel || authManager.user.id);
+
+export const getFolderDropTarget = (tree: TreeNode): FolderUploadTarget | undefined => {
+  const folder = getUploadFolder(tree.path);
+  // the library itself is where uploads without a folder end up anyway
+  if (folder) {
+    return { path: tree.path, folder, isLockedAssets: !!tree.hasLocked && !tree.hasOrdinary };
+  }
+};
+
+// The server files an upload into its folder in the background, so the folder fills up a moment later
+const showWhenFiled = async ({ path, isLockedAssets }: FolderUploadTarget, ids: string[]) => {
+  const missing = new Set(ids);
+  const visibility = isLockedAssets ? AssetVisibility.Locked : undefined;
+  try {
+    for (let attempt = 0; attempt < 15 && missing.size > 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const assets = await getAssetsByOriginalPath({ path, visibility });
+      const before = missing.size;
+      for (const { id } of assets) {
+        missing.delete(id);
+      }
+      if (missing.size < before) {
+        await refreshAll();
+      }
+    }
+  } catch (error) {
+    // the PIN session may have ended meanwhile
+    console.error('Unable to wait for uploaded files', error);
+  }
+  await refreshAll();
+};
+
+export const uploadToFolder = async (files: File[], target: FolderUploadTarget) => {
+  const { folder, isLockedAssets } = target;
+  const ids = await fileUploadHandler({ files, folder, isLockedAssets });
+  await showWhenFiled(target, ids);
+};
+
+export const getFolderUploadAction = (
+  $t: MessageFormatter,
+  { tree, folder, isElevated }: { tree: TreeNode; folder: string; isElevated: boolean },
+): ActionItem => ({
+  title: $t('upload_to_folder'),
+  icon: mdiTrayArrowUp,
+  onAction: () => modalManager.show(FolderUploadModal, { tree, folder, isElevated }),
+});
 
 type Options = {
   path: string;

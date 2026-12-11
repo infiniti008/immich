@@ -87,6 +87,7 @@ type FileUploadHandlerParams = Omit<FileUploaderParams, 'deviceAssetId' | 'asset
 export const fileUploadHandler = async ({
   files,
   albumId,
+  folder,
   isLockedAssets = false,
 }: FileUploadHandlerParams): Promise<string[]> => {
   const extensions = uploadManager.getExtensions();
@@ -95,9 +96,11 @@ export const fileUploadHandler = async ({
     const name = file.name.toLowerCase();
     if (extensions.some((extension) => name.endsWith(extension))) {
       const deviceAssetId = getDeviceAssetId(file);
-      uploadAssetsStore.addItem({ id: deviceAssetId, file, albumId });
+      uploadAssetsStore.addItem({ id: deviceAssetId, file, albumId, folder, isLockedAssets });
       promises.push(
-        uploadExecutionQueue.addTask(() => fileUploader({ deviceAssetId, assetFile: file, albumId, isLockedAssets })),
+        uploadExecutionQueue.addTask(() =>
+          fileUploader({ deviceAssetId, assetFile: file, albumId, folder, isLockedAssets }),
+        ),
       );
     } else {
       toastManager.warning(get(t)('unsupported_file_type', { values: { file: file.name, type: file.type } }), {
@@ -142,6 +145,8 @@ type FileUploaderParams = {
   assetFile: File;
   albumId?: string;
   replaceAssetId?: string;
+  /** relative to the library of the account, the server files the upload there */
+  folder?: string;
   isLockedAssets?: boolean;
   // TODO rework the asset uploader and remove this
   deviceAssetId: string;
@@ -152,6 +157,7 @@ async function fileUploader({
   assetFile,
   deviceAssetId,
   albumId,
+  folder,
   isLockedAssets = false,
 }: FileUploaderParams): Promise<string | undefined> {
   const fileCreatedAt = new Date(assetFile.lastModified).toISOString();
@@ -204,6 +210,8 @@ async function fileUploader({
       const response = await uploadRequest<AssetMediaResponseDto>({
         url: getBaseUrl() + '/assets' + (queryParams ? `?${queryParams}` : ''),
         data: formData,
+        // headers cannot carry names outside Latin-1
+        headers: folder ? { 'x-photo-path': encodeURIComponent(folder) } : undefined,
         onUploadProgress: (event) => uploadAssetsStore.updateProgress(deviceAssetId, event.loaded, event.total),
       });
 

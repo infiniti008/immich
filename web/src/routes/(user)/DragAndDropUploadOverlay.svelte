@@ -1,9 +1,10 @@
 <script lang="ts">
   import { shouldIgnoreEvent } from '#lib/actions/shortcut.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getFolderDropTarget, uploadToFolder } from '#lib/services/folder.service.ts';
   import { dragAndDropFilesStore } from '#lib/stores/drag-and-drop-files.store.ts';
   import { fileUploadHandler } from '#lib/utils/file-uploader.ts';
-  import { isAlbumsRoute, isLockedFolderRoute } from '#lib/utils/navigation.ts';
+  import { isAlbumsRoute, isFoldersRoute, isLockedFolderRoute } from '#lib/utils/navigation.ts';
   import { Logo } from '@immich/ui';
   import { t } from 'svelte-i18n';
   import { fade } from 'svelte/transition';
@@ -127,9 +128,14 @@
     const filesArray: File[] = Array.from<File>(files);
     if (authManager.isSharedLink) {
       dragAndDropFilesStore.set({ isDragging: true, files: filesArray });
-    } else {
-      await fileUploadHandler({ files: filesArray, albumId, isLockedAssets: isInLockedFolder });
+      return;
     }
+
+    // files dropped on an open folder belong in it
+    const target = isFoldersRoute(page.route.id) ? getFolderDropTarget(page.data.tree) : undefined;
+    await (target
+      ? uploadToFolder(filesArray, target)
+      : fileUploadHandler({ files: filesArray, albumId, isLockedAssets: isInLockedFolder }));
   };
 
   const ondragstart = () => {

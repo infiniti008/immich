@@ -21,7 +21,7 @@
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
-  import { getFolderVisibilityAction } from '#lib/services/folder.service.ts';
+  import { getFolderUploadAction, getFolderVisibilityAction, getUploadFolder } from '#lib/services/folder.service.ts';
   import { getUserActions } from '#lib/services/user.service.ts';
   import { isInsideLibrary } from '#lib/utils/folder-tree.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
@@ -122,6 +122,10 @@
     const folder = { path: tree.path, name: tree.value };
     const result: ActionItem[] = [];
     const isMovable = isInsideLibrary(tree.path);
+    const uploadFolder = getUploadFolder(tree.path);
+    if (uploadFolder !== undefined) {
+      result.push(getFolderUploadAction($t, { tree, folder: uploadFolder, isElevated }));
+    }
     if (isMovable && tree.hasOrdinary) {
       // without the PIN a locked folder is gone from this page
       const onDone = isElevated ? triggerAssetUpdate : leaveFolder;

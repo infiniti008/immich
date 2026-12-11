@@ -24,6 +24,8 @@ export type UploadAsset = {
   assetId?: string;
   isTrashed?: boolean;
   albumId?: string;
+  folder?: string;
+  isLockedAssets?: boolean;
   progress?: number;
   state?: UploadState;
   startDate?: number;
