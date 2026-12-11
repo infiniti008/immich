@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { DummyValue, GenerateSql } from 'src/decorators.js';
+import { Chunked, DummyValue, GenerateSql } from 'src/decorators.js';
 import { DB } from 'src/schema/index.js';
 
 export class SharedLinkAssetRepository {
@@ -15,6 +15,12 @@ export class SharedLinkAssetRepository {
       .execute();
 
     return deleted.map((row) => row.assetId);
+  }
+
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  @Chunked()
+  async removeAssetsFromAll(assetIds: string[]) {
+    await this.db.deleteFrom('shared_link_asset').where('shared_link_asset.assetId', 'in', assetIds).execute();
   }
 
   @GenerateSql({ params: [{ sourceAssetId: DummyValue.UUID, targetAssetId: DummyValue.UUID }] })

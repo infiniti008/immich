@@ -14,12 +14,14 @@
   import { AssetAction } from '#lib/constants.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import { forgetFolderQueries } from '#lib/queries/view.query.ts';
   import { Route } from '#lib/route.ts';
   import { getUserActions } from '#lib/services/user.service.ts';
   import { AssetVisibility } from '@immich/sdk';
-  import { mdiDotsVertical } from '@mdi/js';
+  import type { ActionItem } from '@immich/ui';
+  import { mdiDotsVertical, mdiFolderOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
-  import { goto } from '$app/navigation';
+  import { beforeNavigate, goto } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -30,6 +32,9 @@
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   const options = { visibility: AssetVisibility.Locked };
+
+  // files may have been unlocked here, and the folders page keeps what it loaded before
+  beforeNavigate(forgetFolderQueries);
 
   const handleEscape = () => {
     if (!assetMultiSelectManager.selectionActive) {
@@ -46,6 +51,11 @@
   };
 
   const { LockSession } = $derived(getUserActions($t));
+  const Folders = $derived<ActionItem>({
+    title: $t('folders'),
+    icon: mdiFolderOutline,
+    onAction: () => goto(Route.lockedFolders()),
+  });
 
   const onSessionLocked = async () => {
     await goto(Route.photos());
@@ -56,7 +66,7 @@
 
 <UserPageLayout
   title={data.meta.title}
-  actions={[LockSession]}
+  actions={[Folders, LockSession]}
   hideNavbar={assetMultiSelectManager.selectionActive}
   scrollbar={false}
 >

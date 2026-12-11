@@ -175,6 +175,7 @@ export class AssetService extends BaseService {
 
     if (visibility === AssetVisibility.Locked) {
       await this.albumRepository.removeAssetsFromAll(ids);
+      await this.sharedLinkAssetRepository.removeAssetsFromAll(ids);
     }
 
     if (shouldWriteSidecar) {

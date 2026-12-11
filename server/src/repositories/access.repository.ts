@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely, type NotNull } from 'kysely';
+import { sql, type ExpressionBuilder, type Kysely, type NotNull } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
@@ -7,6 +7,18 @@ import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { PersonId } from 'src/repositories/person.repository.js';
 import { DB } from 'src/schema/index.js';
 import { asUuid } from 'src/utils/database.js';
+
+// The video of a live photo is only "hidden", so the lock on its photo has to cover it here
+const isNotVideoOfLockedPhoto = (eb: ExpressionBuilder<DB, 'asset'>) =>
+  eb.not(
+    eb.exists(
+      eb
+        .selectFrom('asset as photo')
+        .select('photo.id')
+        .whereRef('photo.livePhotoVideoId', '=', 'asset.id')
+        .where('photo.visibility', '=', sql.lit(AssetVisibility.Locked)),
+    ),
+  );
 
 class ActivityAccess {
   constructor(private db: Kysely<DB>) {}
@@ -196,7 +208,9 @@ class AssetAccess {
       .select('asset.id')
       .where('asset.id', 'in', [...assetIds])
       .where('asset.ownerId', '=', userId)
-      .$if(!hasElevatedPermission, (eb) => eb.where('asset.visibility', '!=', AssetVisibility.Locked))
+      .$if(!hasElevatedPermission, (qb) =>
+        qb.where('asset.visibility', '!=', AssetVisibility.Locked).where(isNotVideoOfLockedPhoto),
+      )
       .execute()
       .then((assets) => new Set(assets.map((asset) => asset.id)));
   }
@@ -223,6 +237,7 @@ class AssetAccess {
         ]),
       )
 
+      .where(isNotVideoOfLockedPhoto)
       .where('asset.id', 'in', [...assetIds])
       .execute()
       .then((assets) => new Set(assets.map((asset) => asset.id)));
@@ -235,58 +250,62 @@ class AssetAccess {
       return new Set<string>();
     }
 
-    return this.db
-      .with('target', (qb) => qb.selectNoFrom(sql<string[]>`array[${sql.join([...assetIds])}]::uuid[]`.as('ids')))
-      .with('link', (qb) =>
-        qb
-          .selectFrom('shared_link')
-          .select(['shared_link.id', 'shared_link.albumId'])
-          .where('shared_link.id', '=', sharedLinkId),
-      )
-      .selectFrom('asset')
-      .crossJoin('target')
-      .innerJoinLateral(
-        (eb) =>
-          eb
-            .selectFrom('link')
-            .innerJoin('shared_link_asset', 'shared_link_asset.sharedLinkId', 'link.id')
-            .select(sql.lit(1).as('match'))
-            .whereRef('shared_link_asset.assetId', '=', 'asset.id')
-            .unionAll(
-              eb
-                .selectFrom('link')
-                .innerJoin('album', (join) =>
-                  join.onRef('album.id', '=', 'link.albumId').on('album.deletedAt', 'is', null),
-                )
-                .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
-                .select(sql.lit(1).as('match'))
-                .whereRef('album_asset.assetId', '=', 'asset.id'),
-            )
-            .limit(1)
-            .as('membership'),
-        (join) => join.onTrue(),
-      )
-      .select(['asset.id', 'asset.livePhotoVideoId'])
-      .where('asset.deletedAt', 'is', null)
-      .where((eb) =>
-        eb.or([
-          eb('asset.id', '=', eb.fn.any('target.ids')),
-          eb('asset.livePhotoVideoId', '=', eb.fn.any('target.ids')),
-        ]),
-      )
-      .execute()
-      .then((rows) => {
-        const allowedIds = new Set<string>();
-        for (const row of rows) {
-          if (assetIds.has(row.id)) {
-            allowedIds.add(row.id);
+    return (
+      this.db
+        .with('target', (qb) => qb.selectNoFrom(sql<string[]>`array[${sql.join([...assetIds])}]::uuid[]`.as('ids')))
+        .with('link', (qb) =>
+          qb
+            .selectFrom('shared_link')
+            .select(['shared_link.id', 'shared_link.albumId'])
+            .where('shared_link.id', '=', sharedLinkId),
+        )
+        .selectFrom('asset')
+        .crossJoin('target')
+        .innerJoinLateral(
+          (eb) =>
+            eb
+              .selectFrom('link')
+              .innerJoin('shared_link_asset', 'shared_link_asset.sharedLinkId', 'link.id')
+              .select(sql.lit(1).as('match'))
+              .whereRef('shared_link_asset.assetId', '=', 'asset.id')
+              .unionAll(
+                eb
+                  .selectFrom('link')
+                  .innerJoin('album', (join) =>
+                    join.onRef('album.id', '=', 'link.albumId').on('album.deletedAt', 'is', null),
+                  )
+                  .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
+                  .select(sql.lit(1).as('match'))
+                  .whereRef('album_asset.assetId', '=', 'asset.id'),
+              )
+              .limit(1)
+              .as('membership'),
+          (join) => join.onTrue(),
+        )
+        .select(['asset.id', 'asset.livePhotoVideoId'])
+        .where('asset.deletedAt', 'is', null)
+        // a link made earlier must not keep showing what has been locked since
+        .where('asset.visibility', '!=', AssetVisibility.Locked)
+        .where((eb) =>
+          eb.or([
+            eb('asset.id', '=', eb.fn.any('target.ids')),
+            eb('asset.livePhotoVideoId', '=', eb.fn.any('target.ids')),
+          ]),
+        )
+        .execute()
+        .then((rows) => {
+          const allowedIds = new Set<string>();
+          for (const row of rows) {
+            if (assetIds.has(row.id)) {
+              allowedIds.add(row.id);
+            }
+            if (row.livePhotoVideoId && assetIds.has(row.livePhotoVideoId)) {
+              allowedIds.add(row.livePhotoVideoId);
+            }
           }
-          if (row.livePhotoVideoId && assetIds.has(row.livePhotoVideoId)) {
-            allowedIds.add(row.livePhotoVideoId);
-          }
-        }
-        return allowedIds;
-      });
+          return allowedIds;
+        })
+    );
   }
 }
 

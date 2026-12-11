@@ -384,6 +384,19 @@ describe(AssetService.name, () => {
   });
 
   describe('updateAll', () => {
+    it('should take locked files out of albums and shared links', async () => {
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
+      mocks.asset.getByIds.mockResolvedValue([]);
+      mocks.asset.updateAll.mockResolvedValue();
+      mocks.album.removeAssetsFromAll.mockResolvedValue();
+      mocks.sharedLinkAsset.removeAssetsFromAll.mockResolvedValue();
+
+      await sut.updateAll(authStub.admin, { ids: ['asset-1'], visibility: AssetVisibility.Locked });
+
+      expect(mocks.album.removeAssetsFromAll).toHaveBeenCalledWith(['asset-1']);
+      expect(mocks.sharedLinkAsset.removeAssetsFromAll).toHaveBeenCalledWith(['asset-1']);
+    });
+
     it('should require asset write access for all ids', async () => {
       const auth = AuthFactory.create();
       await expect(sut.updateAll(auth, { ids: ['asset-1'] })).rejects.toBeInstanceOf(BadRequestException);

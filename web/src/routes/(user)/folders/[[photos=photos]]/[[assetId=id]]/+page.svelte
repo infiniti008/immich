@@ -23,9 +23,10 @@
   import { getAssetsByOriginalPathQuery, getFolderTreeQuery } from '#lib/queries/view.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
+  import { getFolderVisibilityAction } from '#lib/services/folder.service.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
-  import { joinPaths } from '#lib/utils/tree-utils.ts';
+  import { getParentPath, joinPaths } from '#lib/utils/tree-utils.ts';
   import { ActionButton, CommandPaletteDefaultProvider, IconButton, Text } from '@immich/ui';
   import { mdiDotsVertical, mdiFolder, mdiFolderHome, mdiFolderOutline, mdiSelectAll } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -90,9 +91,23 @@
 
     assetMultiSelectManager.selectAssets(data.pathAssets.map((asset) => toTimelineAsset(asset)));
   };
+
+  // the folder disappears from here once everything in it is locked, so step out of it
+  const leaveLockedFolder = async () => {
+    const parent = data.tree.parent?.path ?? getParentPath(data.tree.path);
+    await queryClient.invalidateQueries({ queryKey: ['view', 'folder'] });
+    await navigateToView(parent);
+    await refreshAll();
+  };
+
+  const folderActions = $derived(
+    data.tree.parent
+      ? [getFolderVisibilityAction($t, { path: data.tree.path, name: data.tree.value, onDone: leaveLockedFolder })]
+      : [],
+  );
 </script>
 
-<UserPageLayout title={data.meta.title}>
+<UserPageLayout title={data.meta.title} actions={folderActions}>
   {#snippet sidebar()}
     <Sidebar>
       <SkipLink target={`#${headerId}`} text={$t('skip_to_folders')} breakpoint="md" />

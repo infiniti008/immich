@@ -1,3 +1,4 @@
+import { queryClient } from '#lib/queries/client.ts';
 import { TreeNode } from '#lib/utils/tree-utils.ts';
 import { getAssetsByOriginalPath, getUniqueOriginalPaths } from '@immich/sdk';
 import { queryOptions } from '@tanstack/svelte-query';
@@ -8,10 +9,12 @@ const toTree = (paths: string[]) => {
   return tree;
 };
 
+export const forgetFolderQueries = () => queryClient.removeQueries({ queryKey: ['view', 'folder'] });
+
 export const getUniqueOriginalPathsQuery = () =>
   queryOptions({
     queryKey: ['view', 'folder', 'unique-paths'],
-    queryFn: ({ signal }) => getUniqueOriginalPaths({ signal }),
+    queryFn: ({ signal }) => getUniqueOriginalPaths({}, { signal }),
   });
 
 export const getFolderTreeQuery = () =>
