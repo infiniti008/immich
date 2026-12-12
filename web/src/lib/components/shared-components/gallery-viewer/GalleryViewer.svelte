@@ -26,6 +26,7 @@
   import { type AssetResponseDto } from '@immich/sdk';
   import { modalManager } from '@immich/ui';
   import { debounce } from 'lodash-es';
+  import { tick } from 'svelte';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
 
@@ -47,6 +48,10 @@
     slidingWindowOffset?: number;
     arrowNavigation?: boolean;
     allowDeletion?: boolean;
+    /** the element the gallery scrolls in when that is not the page, so that only the visible part is drawn */
+    scrollElement?: HTMLElement;
+    /** what was done to an asset in the viewer */
+    onAction?: (action: Action) => void;
   };
 
   let {
@@ -63,6 +68,8 @@
     pageHeaderOffset = 0,
     arrowNavigation = true,
     allowDeletion = true,
+    scrollElement,
+    onAction,
   }: Props = $props();
 
   const navigationAssets = $derived(viewerAssets ?? assets);
@@ -88,10 +95,20 @@
 
   let lastAssetMouseEvent: TimelineAsset | null = $state(null);
   let scrollTop = $state(0);
+  let galleryElement: HTMLElement | undefined = $state();
+  // where the gallery starts inside its scroll element: other content can sit above it
+  let scrollOffset = $state(0);
 
   let slidingWindow = $derived.by(() => {
-    const top = (scrollTop || 0) - slidingWindowOffset - INTERSECTION_EXPAND_TOP;
-    const bottom = top + viewport.height + slidingWindowOffset + INTERSECTION_EXPAND_BOTTOM;
+    if (scrollElement) {
+      // the part of the gallery in view, with room around it
+      const inView = (scrollTop || 0) - scrollOffset;
+      return { top: inView - INTERSECTION_EXPAND_TOP, bottom: inView + viewport.height + INTERSECTION_EXPAND_BOTTOM };
+    }
+
+    const offset = slidingWindowOffset + scrollOffset;
+    const top = (scrollTop || 0) - offset - INTERSECTION_EXPAND_TOP;
+    const bottom = top + viewport.height + offset + INTERSECTION_EXPAND_BOTTOM;
     return {
       top,
       bottom,
@@ -103,7 +120,39 @@
     assets[index] = asset;
   };
 
-  const updateSlidingWindow = () => (scrollTop = document.scrollingElement?.scrollTop ?? 0);
+  const updateSlidingWindow = () => {
+    scrollTop = scrollElement ? scrollElement.scrollTop : (document.scrollingElement?.scrollTop ?? 0);
+  };
+
+  const measureScrollOffset = () => {
+    if (scrollElement && galleryElement) {
+      scrollOffset =
+        galleryElement.getBoundingClientRect().top -
+        scrollElement.getBoundingClientRect().top +
+        scrollElement.scrollTop;
+    }
+  };
+
+  $effect(() => {
+    const element = scrollElement;
+    if (!element) {
+      return;
+    }
+
+    element.addEventListener('scroll', updateSlidingWindow, { passive: true });
+    return () => element.removeEventListener('scroll', updateSlidingWindow);
+  });
+
+  // the content above the gallery and the size of the window change without any scrolling
+  $effect(() => {
+    void [assets, geometry.containerHeight, viewport.height, viewport.width, galleryElement];
+    if (scrollElement) {
+      void tick().then(() => {
+        measureScrollOffset();
+        updateSlidingWindow();
+      });
+    }
+  });
 
   const debouncedOnEndReached = debounce(() => onEndReached?.(), 750, { maxWait: 100, leading: true });
 
@@ -274,6 +323,7 @@
   };
 
   const handleAction = async (action: Action) => {
+    onAction?.(action);
     switch (action.type) {
       case AssetAction.ARCHIVE:
       case AssetAction.DELETE:
@@ -330,6 +380,7 @@
 
 {#if assets.length > 0}
   <div
+    bind:this={galleryElement}
     style:position="relative"
     style:height={geometry.containerHeight + 'px'}
     style:width={geometry.containerWidth + 'px'}

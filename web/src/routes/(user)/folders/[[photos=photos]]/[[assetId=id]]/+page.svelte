@@ -1,6 +1,7 @@
 <script lang="ts">
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
+  import type { Action } from '#lib/components/asset-viewer/actions/action.ts';
   import UserPageLayout, { headerId } from '#lib/components/layouts/UserPageLayout.svelte';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
@@ -16,13 +17,20 @@
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
+  import { AssetAction } from '#lib/constants.ts';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
-  import { getFolderUploadAction, getFolderVisibilityAction, getUploadFolder } from '#lib/services/folder.service.ts';
+  import {
+    getFolderUploadAction,
+    getFolderVisibilityAction,
+    getUploadFolder,
+    refreshFolders,
+  } from '#lib/services/folder.service.ts';
   import { getUserActions } from '#lib/services/user.service.ts';
+  import { setInFolders } from '#lib/utils/folder-cache.ts';
   import { isInsideLibrary } from '#lib/utils/folder-tree.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
@@ -37,8 +45,9 @@
     mdiLockOpenOutline,
     mdiSelectAll,
   } from '@mdi/js';
+  import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import type { PageData } from './$types';
 
@@ -49,8 +58,20 @@
   let { data }: Props = $props();
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
+
+  onMount(() => {
+    setInFolders(true);
+    return () => setInFolders(false);
+  });
   let folderScrollContainer: HTMLElement | undefined = $state();
   let savedScrollTop = 0;
+  let viewerChangedVisibility = false;
+
+  const handleViewerAction = (action: Action) => {
+    if (action.type === AssetAction.SET_VISIBILITY_LOCKED || action.type === AssetAction.SET_VISIBILITY_TIMELINE) {
+      viewerChangedVisibility = true;
+    }
+  };
 
   const handleNavigateToFolder = (folderName: string) => navigateToView(joinPaths(data.tree.path, folderName));
 
@@ -73,8 +94,9 @@
       folderScrollContainer.scrollTop = savedScrollTop;
     }
     // the viewer can lock or unlock a file
-    if (isAssetViewerRoute(from) && !isAssetViewerRoute(to)) {
-      void refreshAll();
+    if (viewerChangedVisibility && isAssetViewerRoute(from) && !isAssetViewerRoute(to)) {
+      viewerChangedVisibility = false;
+      void refreshFolders();
     }
   });
 
@@ -84,7 +106,7 @@
 
   const triggerAssetUpdate = async () => {
     assetMultiSelectManager.clear();
-    await refreshAll();
+    await refreshFolders();
   };
 
   const handleSetVisibility = () => {
@@ -102,12 +124,12 @@
   // the folder is not shown here any more, so step out of it
   const leaveFolder = async () => {
     await navigateToView(data.tree.parent?.path ?? getParentPath(data.tree.path));
-    await refreshAll();
+    await refreshFolders();
   };
 
   const handleSessionLocked = () => {
     assetMultiSelectManager.clear();
-    return data.tree.parent && !data.tree.hasOrdinary ? leaveFolder() : refreshAll();
+    return data.tree.parent && !data.tree.hasOrdinary ? leaveFolder() : refreshFolders();
   };
 
   const ShowLocked = $derived<ActionItem>({
@@ -165,7 +187,8 @@
   {/snippet}
 
   <OnEvents
-    onAssetsDelete={refreshAll}
+    onAssetsDelete={refreshFolders}
+    onAssetEditsApplied={refreshFolders}
     onAssetsArchive={triggerAssetUpdate}
     onAssetsUnarchive={triggerAssetUpdate}
     onSessionLocked={handleSessionLocked}
@@ -173,12 +196,16 @@
 
   <TreeBreadcrumbs node={data.tree} icon={mdiFolderHome} title={$t('folders')} getLink={getLinkForPath} />
 
-  <section class="mt-2 h-[calc(100%-(--spacing(25)))] immich-scrollbar overflow-auto" bind:this={folderScrollContainer}>
+  <section
+    class="mt-2 h-[calc(100%-(--spacing(25)))] immich-scrollbar overflow-auto"
+    bind:this={folderScrollContainer}
+    bind:clientHeight={viewport.height}
+  >
     <TreeItemThumbnails items={data.tree.children} icon={mdiFolder} onClick={handleNavigateToFolder} />
 
     <!-- Assets -->
     {#if data.pathAssets && data.pathAssets.length > 0}
-      <div bind:clientHeight={viewport.height} bind:clientWidth={viewport.width} class="mt-2">
+      <div bind:clientWidth={viewport.width} class="mt-2">
         <GalleryViewer
           assets={data.pathAssets}
           assetInteraction={assetMultiSelectManager}
@@ -186,7 +213,8 @@
           showAssetName={true}
           showLockIcon={true}
           allowDeletion={onlyOrdinary}
-          pageHeaderOffset={54}
+          scrollElement={folderScrollContainer}
+          onAction={handleViewerAction}
           onReload={triggerAssetUpdate}
         />
       </div>

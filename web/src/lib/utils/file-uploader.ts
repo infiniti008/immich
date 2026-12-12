@@ -6,6 +6,7 @@ import { uploadAssetsStore } from '#lib/stores/upload.ts';
 import { UploadState } from '#lib/types.ts';
 import { uploadRequest } from '#lib/utils.ts';
 import { ExecutorQueue } from '#lib/utils/executor-queue.ts';
+import { holdFolderCache } from '#lib/utils/folder-cache.ts';
 import { asQueryString } from '#lib/utils/shared-links.ts';
 import {
   AssetMediaStatus,
@@ -226,6 +227,7 @@ async function fileUploader({
       uploadAssetsStore.track('duplicate');
     } else {
       uploadAssetsStore.track('success');
+      holdFolderCache();
     }
 
     if (albumId && !authManager.isSharedLink) {

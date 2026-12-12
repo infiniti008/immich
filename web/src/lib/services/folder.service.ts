@@ -1,15 +1,19 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import FolderUploadModal from '#lib/modals/FolderUploadModal.svelte';
 import { fileUploadHandler } from '#lib/utils/file-uploader.ts';
+import { clearFolderCache } from '#lib/utils/folder-cache.ts';
 import { getLibraryFolder } from '#lib/utils/folder-tree.ts';
+import { waitForFiling } from '#lib/utils/folder-upload.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
+import { isFoldersRoute } from '#lib/utils/navigation.ts';
 import type { TreeNode } from '#lib/utils/tree-utils.ts';
-import { AssetVisibility, getAssetsByOriginalPath, getFolderAssetIds, updateAssets } from '@immich/sdk';
+import { AssetVisibility, getAssetInfo, getFolderAssetIds, isHttpError, updateAssets } from '@immich/sdk';
 import { modalManager, toastManager, type ActionItem } from '@immich/ui';
 import { mdiLockOpenVariantOutline, mdiLockOutline, mdiTrayArrowUp } from '@mdi/js';
 import { chunk } from 'lodash-es';
 import type { MessageFormatter } from 'svelte-i18n';
 import { refreshAll } from '$app/navigation';
+import { page } from '$app/state';
 
 export type FolderUploadTarget = {
   /** the folder as the folder view knows it */
@@ -31,33 +35,61 @@ export const getFolderDropTarget = (tree: TreeNode): FolderUploadTarget | undefi
   }
 };
 
-// The server files an upload into its folder in the background, so the folder fills up a moment later
-const showWhenFiled = async ({ path, isLockedAssets }: FolderUploadTarget, ids: string[]) => {
-  const missing = new Set(ids);
-  const visibility = isLockedAssets ? AssetVisibility.Locked : undefined;
-  try {
-    for (let attempt = 0; attempt < 15 && missing.size > 0; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const assets = await getAssetsByOriginalPath({ path, visibility });
-      const before = missing.size;
-      for (const { id } of assets) {
-        missing.delete(id);
-      }
-      if (missing.size < before) {
-        await refreshAll();
-      }
-    }
-  } catch (error) {
-    // the PIN session may have ended meanwhile
-    console.error('Unable to wait for uploaded files', error);
+let refreshing: Promise<void> | undefined;
+let refreshAgain = false;
+
+/**
+Loads the folder page again, as files were added, moved or removed. Calls made at about the same time share one
+load, as a folder can be megabytes.
+*/
+export const refreshFolders = () => {
+  clearFolderCache();
+  if (refreshing) {
+    refreshAgain = true;
+    return refreshing;
   }
-  await refreshAll();
+
+  refreshing = (async () => {
+    try {
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        refreshAgain = false;
+        // the user may have left the folders meanwhile, and what they are looking at now must not be reloaded
+        if (isFoldersRoute(page.route.id)) {
+          try {
+            await refreshAll();
+          } catch (error) {
+            console.error('Unable to reload the folders', error);
+          }
+        }
+      } while (refreshAgain);
+    } finally {
+      // in the same step as the last check, so that a call made after it starts a run of its own
+      refreshing = undefined;
+    }
+  })();
+  return refreshing;
 };
 
-export const uploadToFolder = async (files: File[], target: FolderUploadTarget) => {
-  const { folder, isLockedAssets } = target;
-  const ids = await fileUploadHandler({ files, folder, isLockedAssets });
-  await showWhenFiled(target, ids);
+// An upload sits in the upload folder of its owner until the server has filed it
+const isFiled = async (id: string) => {
+  try {
+    const { originalPath } = await getAssetInfo({ id });
+    return !originalPath.includes(`/upload/${authManager.user.id}/`);
+  } catch (error) {
+    // gone: nothing to wait for. Anything else may pass, so the file is asked about again
+    return isHttpError(error) && error.status === 404;
+  }
+};
+
+/** Shows uploads that went into a folder once the server has filed them there */
+export const refreshWhenFiled = async (ids: string[]) => {
+  await waitForFiling(ids, isFiled);
+  await refreshFolders();
+};
+
+export const uploadToFolder = async (files: File[], { folder, isLockedAssets }: FolderUploadTarget) => {
+  await refreshWhenFiled(await fileUploadHandler({ files, folder, isLockedAssets }));
 };
 
 export const getFolderUploadAction = (

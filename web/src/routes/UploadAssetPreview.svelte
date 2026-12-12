@@ -1,10 +1,12 @@
 <script lang="ts">
   import { Route } from '#lib/route.ts';
+  import { refreshWhenFiled } from '#lib/services/folder.service.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { uploadAssetsStore } from '#lib/stores/upload.ts';
   import { UploadState, type UploadAsset } from '#lib/types.ts';
   import { getByteUnitString } from '#lib/utils/byte-units.ts';
   import { fileUploadHandler } from '#lib/utils/file-uploader.ts';
+  import { isFoldersRoute } from '#lib/utils/navigation.ts';
   import { Icon } from '@immich/ui';
   import {
     mdiAlertCircle,
@@ -18,6 +20,7 @@
   } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { fade } from 'svelte/transition';
+  import { page } from '$app/state';
 
   interface Props {
     uploadAsset: UploadAsset;
@@ -32,7 +35,11 @@
   const handleRetry = async () => {
     uploadAssetsStore.removeItem(uploadAsset.id);
     const { file, albumId, folder, isLockedAssets } = uploadAsset;
-    await fileUploadHandler({ files: [file], albumId, folder, isLockedAssets });
+    const ids = await fileUploadHandler({ files: [file], albumId, folder, isLockedAssets });
+    // an upload meant for a folder is shown there once the server has filed it
+    if (folder && isFoldersRoute(page.route.id)) {
+      await refreshWhenFiled(ids);
+    }
   };
 </script>
 
