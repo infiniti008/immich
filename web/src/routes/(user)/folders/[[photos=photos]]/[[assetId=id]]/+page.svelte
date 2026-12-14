@@ -18,6 +18,7 @@
   import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { AssetAction } from '#lib/constants.ts';
+  import Dropdown from '#lib/elements/Dropdown.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
@@ -30,7 +31,9 @@
     refreshFolders,
   } from '#lib/services/folder.service.ts';
   import { getUserActions } from '#lib/services/user.service.ts';
+  import { FolderSortBy, folderSortBy } from '#lib/stores/preferences.store.ts';
   import { setInFolders } from '#lib/utils/folder-cache.ts';
+  import { sortFolderAssets } from '#lib/utils/folder-sort.ts';
   import { isInsideLibrary } from '#lib/utils/folder-tree.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
@@ -44,6 +47,9 @@
     mdiFolderOutline,
     mdiLockOpenOutline,
     mdiSelectAll,
+    mdiSortAlphabeticalAscending,
+    mdiSortCalendarAscending,
+    mdiSortCalendarDescending,
   } from '@mdi/js';
   import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -58,6 +64,13 @@
   let { data }: Props = $props();
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
+
+  const assets = $derived(data.pathAssets && sortFolderAssets(data.pathAssets, $folderSortBy));
+  const sortOptions = $derived({
+    [FolderSortBy.Name]: { title: $t('file_name_text'), icon: mdiSortAlphabeticalAscending },
+    [FolderSortBy.Newest]: { title: $t('newest_first'), icon: mdiSortCalendarDescending },
+    [FolderSortBy.Oldest]: { title: $t('oldest_first'), icon: mdiSortCalendarAscending },
+  });
 
   onMount(() => {
     setInFolders(true);
@@ -169,6 +182,20 @@
 </script>
 
 <UserPageLayout title={data.meta.title} {actions}>
+  {#snippet buttons()}
+    {#if data.pathAssets && data.pathAssets.length > 1}
+      <div class="ms-auto">
+        <Dropdown
+          position="bottom-right"
+          options={Object.values(FolderSortBy)}
+          selectedOption={$folderSortBy}
+          onSelect={(sortBy) => ($folderSortBy = sortBy)}
+          render={(sortBy) => sortOptions[sortBy]}
+        />
+      </div>
+    {/if}
+  {/snippet}
+
   {#snippet sidebar()}
     <Sidebar>
       <SkipLink target={`#${headerId}`} text={$t('skip_to_folders')} breakpoint="md" />
@@ -204,10 +231,10 @@
     <TreeItemThumbnails items={data.tree.children} icon={mdiFolder} onClick={handleNavigateToFolder} />
 
     <!-- Assets -->
-    {#if data.pathAssets && data.pathAssets.length > 0}
+    {#if assets && assets.length > 0}
       <div bind:clientWidth={viewport.width} class="mt-2">
         <GalleryViewer
-          assets={data.pathAssets}
+          {assets}
           assetInteraction={assetMultiSelectManager}
           {viewport}
           showAssetName={true}

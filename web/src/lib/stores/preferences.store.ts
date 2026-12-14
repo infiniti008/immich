@@ -113,6 +113,14 @@ export const albumViewSettings = persisted<AlbumViewSettings>('album-view-settin
   collapsedGroups: {},
 });
 
+export enum FolderSortBy {
+  Name = 'Name',
+  Newest = 'Newest',
+  Oldest = 'Oldest',
+}
+
+export const folderSortBy = persisted<FolderSortBy>('folder-sort-by', FolderSortBy.Name);
+
 export enum PlacesGroupBy {
   None = 'None',
   Country = 'Country',
