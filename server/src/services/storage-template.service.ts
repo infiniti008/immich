@@ -225,6 +225,34 @@ export class StorageTemplateService extends BaseService {
     return { from, to, before: before.toISOString(), folders: targets };
   }
 
+  // A person moving their own folder may only touch what the session can see: files of the locked folder need the PIN
+  private async requireUnlockedForFolder(auth: AuthDto, from: string) {
+    if (auth.session?.hasElevatedPermission) {
+      return;
+    }
+
+    const libraryPrefix = await this.getPhotoSourceLibraryPrefix();
+    if (await this.assetRepository.hasLockedPhotoFolderAssets(auth.user.id, from.normalize('NFC'), libraryPrefix)) {
+      throw new BadRequestException('This folder holds files of the locked folder: enter the PIN to move it');
+    }
+  }
+
+  async getOwnPhotoFolderMovePreview(
+    auth: AuthDto,
+    query: { from: string; to: string },
+  ): Promise<PhotoFolderMovePreviewDto> {
+    await this.requireUnlockedForFolder(auth, query.from);
+    return this.getPhotoFolderMovePreview(auth, query);
+  }
+
+  async moveOwnPhotoFolderBatch(
+    auth: AuthDto,
+    dto: { from: string; to: string; before: string; afterId?: string },
+  ): Promise<PhotoSourceMoveResultDto> {
+    await this.requireUnlockedForFolder(auth, dto.from);
+    return this.movePhotoFolderBatch(auth, dto);
+  }
+
   async movePhotoFolderBatch(auth: AuthDto, dto: PhotoFolderMoveDto): Promise<PhotoSourceMoveResultDto> {
     return this.databaseRepository.withLock(DatabaseLock.PhotoSources, async () => {
       const { from, to, libraryPrefix } = await this.getPhotoFolderMoveTarget(dto);

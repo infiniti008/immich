@@ -49,6 +49,7 @@ export const newAssetRepositoryMock = (): Mocked<RepositoryInterface<AssetReposi
     getPhotoFolders: vitest.fn(),
     getPhotoFolderMovePreview: vitest.fn(),
     getPhotoFolderMoveBatch: vitest.fn(),
+    hasLockedPhotoFolderAssets: vitest.fn(),
     upsertMetadata: vitest.fn(),
     upsertBulkMetadata: vitest.fn(),
     deleteMetadataByKey: vitest.fn(),

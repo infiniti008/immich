@@ -76,10 +76,26 @@ const PhotoFolderMoveSchema = z
   })
   .meta({ id: 'PhotoFolderMoveDto' });
 
+// What the owner of the files does with their own folders: never another account's, so there is no owner to name
+const FolderMoveQuerySchema = z
+  .object({ from: PhotoFolderPathSchema, to: PhotoFolderPathSchema })
+  .meta({ id: 'FolderMoveQueryDto' });
+
+const FolderMoveSchema = z
+  .object({
+    from: PhotoFolderPathSchema,
+    to: PhotoFolderPathSchema,
+    before: z.iso.datetime(),
+    afterId: z.uuidv4().optional(),
+  })
+  .meta({ id: 'FolderMoveDto' });
+
 const PhotoFoldersSchema = z.object({ folders: z.array(PhotoSourceFolderCountSchema) }).meta({ id: 'PhotoFoldersDto' });
 
 export class PhotoFolderQueryDto extends createZodDto(PhotoFolderQuerySchema) {}
 export class PhotoFolderMoveQueryDto extends createZodDto(PhotoFolderMoveQuerySchema) {}
+export class FolderMoveQueryDto extends createZodDto(FolderMoveQuerySchema) {}
+export class FolderMoveDto extends createZodDto(FolderMoveSchema) {}
 export class PhotoFolderMovePreviewDto extends createZodDto(PhotoFolderMovePreviewSchema) {}
 export class PhotoFolderMoveDto extends createZodDto(PhotoFolderMoveSchema) {}
 export class PhotoFoldersDto extends createZodDto(PhotoFoldersSchema) {}

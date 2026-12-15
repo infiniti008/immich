@@ -321,6 +321,54 @@ describe(StorageTemplateService.name, () => {
     });
   });
 
+  const setupOwnFolderMove = () => {
+    const config = structuredClone(defaults);
+    config.storageTemplate.template = '{{storageSource}}/{{filename}}';
+    sut.onConfigInit({ newConfig: config });
+    mocks.config.getEnv.mockReturnValue(mockEnvData({ photoSource: { folders: {}, direct: true } }));
+    mocks.systemMetadata.get.mockImplementation((key) =>
+      Promise.resolve(
+        key === SystemMetadataKey.SystemConfig
+          ? { storageTemplate: { enabled: true, template: '{{storageSource}}/{{filename}}' } }
+          : null,
+      ),
+    );
+    mocks.asset.getPhotoFolderMoveBatch.mockResolvedValue([]);
+    mocks.asset.getPhotoFolderMovePreview.mockResolvedValue([]);
+  };
+
+  describe('moveOwnPhotoFolderBatch', () => {
+    const user = UserFactory.create();
+    const dto = { from: 'Илья', to: 'Слава - Старые Фото/Илья', before: new Date(0).toISOString() };
+
+    it('should refuse a folder with locked files when the PIN was not entered', async () => {
+      setupOwnFolderMove();
+      mocks.asset.hasLockedPhotoFolderAssets.mockResolvedValue(true);
+      const auth = AuthFactory.from(user).session().build();
+
+      await expect(sut.moveOwnPhotoFolderBatch(auth, dto)).rejects.toThrow('enter the PIN');
+      await expect(sut.getOwnPhotoFolderMovePreview(auth, dto)).rejects.toThrow('enter the PIN');
+      expect(mocks.asset.getPhotoFolderMoveBatch).not.toHaveBeenCalled();
+      expect(mocks.asset.hasLockedPhotoFolderAssets).toHaveBeenCalledWith(user.id, 'Илья', expect.any(String));
+    });
+
+    it('should move a folder without locked files when the PIN was not entered', async () => {
+      setupOwnFolderMove();
+      mocks.asset.hasLockedPhotoFolderAssets.mockResolvedValue(false);
+      const auth = AuthFactory.from(user).session().build();
+
+      await expect(sut.moveOwnPhotoFolderBatch(auth, dto)).resolves.toMatchObject({ moved: 0, failed: 0 });
+    });
+
+    it('should move a folder with locked files once the PIN was entered', async () => {
+      setupOwnFolderMove();
+      const auth = AuthFactory.from(user).session({ hasElevatedPermission: true }).build();
+
+      await expect(sut.moveOwnPhotoFolderBatch(auth, dto)).resolves.toMatchObject({ moved: 0, failed: 0 });
+      expect(mocks.asset.hasLockedPhotoFolderAssets).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getStorageTemplateOptions', () => {
     it('should send back the datetime variables', () => {
       expect(sut.getStorageTemplateOptions()).toEqual({

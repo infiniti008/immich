@@ -3388,6 +3388,12 @@ export type CreateProfileImageResponseDto = {
     /** User ID */
     userId: string;
 };
+export type FolderMoveDto = {
+    afterId?: string;
+    before: string;
+    "from": string;
+    to: string;
+};
 export type WorkflowStepDto = {
     /** Step configuration */
     config: {
@@ -8309,6 +8315,38 @@ export function getFolderAssetIds({ path, visibility }: {
     }))}`, {
         ...opts
     }));
+}
+/**
+ * Preview moving a folder
+ */
+export function getFolderMovePreview({ $from, to }: {
+    $from: string;
+    to: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoFolderMovePreviewDto;
+    }>(`/view/folder/move${QS.query(QS.explode({
+        "from": $from,
+        to
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Move a group of files between folders
+ */
+export function moveFolderBatch({ folderMoveDto }: {
+    folderMoveDto: FolderMoveDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PhotoSourceMoveResultDto;
+    }>("/view/folder/move", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: folderMoveDto
+    })));
 }
 /**
  * Retrieve unique paths

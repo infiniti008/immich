@@ -532,6 +532,15 @@ export class AssetRepository {
     return counts.map(({ folder, count }) => ({ folder, count: Number(count) }));
   }
 
+  async hasLockedPhotoFolderAssets(ownerId: string, from: string, libraryPrefix: string) {
+    const locked = await this.photoFolderMoveQuery(ownerId, from, libraryPrefix, new Date())
+      .where('asset.visibility', '=', AssetVisibility.Locked)
+      .select('asset.id')
+      .limit(1)
+      .executeTakeFirst();
+    return Boolean(locked);
+  }
+
   getPhotoFolderMoveBatch(
     ownerId: string,
     from: string,
